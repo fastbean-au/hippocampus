@@ -102,6 +102,9 @@ func TestMariaDBDialectDiffersOnlyWhereItMust(t *testing.T) {
 	mysql.contentIndexRowOverheadBytes = mariaDB.contentIndexRowOverheadBytes
 	mysql.contentIndexPayloadPerMille = mariaDB.contentIndexPayloadPerMille
 
+	// Measured as well; TestAncillaryAllowancesMatchRealStorage holds it to real disk.
+	mysql.tombstoneRowBytes = mariaDB.tombstoneRowBytes
+
 	if mysql != mariaDB {
 		t.Errorf("the MariaDB row differs from MySQL's beyond its overrides:\n mysql   %+v\n mariadb %+v", mysql, mariaDB)
 	}

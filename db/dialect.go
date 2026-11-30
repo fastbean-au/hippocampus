@@ -599,12 +599,20 @@ func deriveMariaDB(mysql *dialect) *dialect {
 	// of those readings inside TestRowOverheadMatchesRealStorage's band. The content index fits 660
 	// bytes a row plus 1.776 per indexed byte on top of it, to within 4% across all four indexed
 	// cases - its row term carries what the plain row gave up, so an indexed store's estimate is
-	// the one that was fitted. The ancillary rows (tombstones, outbox) measured within 4% of
-	// MySQL's and keep its figures.
+	// the one that was fitted.
+	//
+	// The outbox row measures within 1% of MySQL's and keeps its figure. The tombstone did too until
+	// the November 2026 patch round (10.11.20, 11.4.14, 11.8.10), which stopped reserving one 1 MiB
+	// extent the clustered index had been given ahead of need: the same 10,000 rows on the same 89
+	// leaf pages went from 161 allocated pages to 97, and the reading from 342 bytes a row to 238.
+	// The rows did not shrink, so 240 is what a current server really holds; an older patch
+	// release over-reads by about 1.4 times, which prunes the forgotten log early rather than
+	// letting it outgrow its cap.
 	mariaDB.memoryRowOverheadBytes = 520
 	mariaDB.rowOverheadBytes = 520
 	mariaDB.contentIndexRowOverheadBytes = 660
 	mariaDB.contentIndexPayloadPerMille = 1776
+	mariaDB.tombstoneRowBytes = 240
 
 	return &mariaDB
 }

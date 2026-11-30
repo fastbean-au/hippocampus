@@ -76,6 +76,13 @@ by a `repository_dispatch`, so each states for itself which service version it w
   whose vulnerability database was unreachable; it now exits 2. See
   [tooling](docs/design/tooling.md).
 
+### Fixed
+
+- **MariaDB's forgotten log is sized for current servers.** The November patch releases (10.11.20,
+  11.4.14, 11.8.10) reserve less space for it, and a tombstone is now charged 240 bytes there rather
+  than MySQL's 345, so `consolidation.tombstones.maxBytes` keeps as many rows as it says. See
+  [the forgotten log](docs/operations.md#what-was-forgotten--the-forgotten-log).
+
 ## [0.55.0] - 2026-11-19
 
 ### Added
