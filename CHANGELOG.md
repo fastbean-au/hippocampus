@@ -63,6 +63,8 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+## [0.55.1] - 2026-12-02
+
 ### Security
 
 - **The native configs bind loopback.** `deploy/launchd/config.json` and `deploy/systemd/config.json`
@@ -4350,7 +4352,8 @@ This release added the delivery and production-readiness layer around it:
 [langgraph-repo]: https://github.com/fastbean-au/hippocampus-langgraph
 [llamaindex-repo]: https://github.com/fastbean-au/hippocampus-llamaindex
 [otel-repo]: https://github.com/fastbean-au/hippocampus-otel-collector
-[Unreleased]: https://github.com/fastbean-au/hippocampus/compare/v0.55.0...HEAD
+[Unreleased]: https://github.com/fastbean-au/hippocampus/compare/v0.55.1...HEAD
+[0.55.1]: https://github.com/fastbean-au/hippocampus/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/fastbean-au/hippocampus/compare/v0.54.1...v0.55.0
 [0.54.1]: https://github.com/fastbean-au/hippocampus/compare/v0.54.0...v0.54.1
 [0.54.0]: https://github.com/fastbean-au/hippocampus/compare/v0.53.4...v0.54.0
