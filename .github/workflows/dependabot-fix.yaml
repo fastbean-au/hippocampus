@@ -80,6 +80,12 @@ jobs:
           # token to a Console account, and this runs on every red Dependabot pull request.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
+          # A workflow_run inherits the triggering run's actor, which here is always Dependabot, and
+          # the action refuses any non-human actor that is not named in this list - every run of
+          # this job failed that way ("Workflow initiated by non-human actor: dependabot") until it
+          # was added. Name Dependabot alone, never '*': the `if:` above already narrows the job to
+          # its branches in this repository, and this list keeps it narrowed should that change.
+          allowed_bots: "dependabot[bot]"
           claude_args: >-
             --max-turns 60
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(go build:*),Bash(go vet:*),Bash(go test:*),Bash(go mod tidy:*),Bash(go mod download:*),Bash(gofmt:*),Bash(git diff:*),Bash(git status:*),Bash(cd:*),Bash(cat:*),Bash(tail:*),Bash(grep:*)"

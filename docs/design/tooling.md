@@ -258,7 +258,9 @@ up --build` adds an all-in-one `grafana/otel-lgtm` service (Grafana `:3000`, OTL
   refuses if the branch moved while the approval waited. The jobs are split by trust: `propose`
   runs the pull request's code and can write nothing, `report` can comment and runs no code from
   the pull request, and `apply` can push only after approval. A proposal touching `.github/` is
-  refused outright. Secrets: `CLAUDE_CODE_OAUTH_TOKEN` (the subscription, not a per-token API key), and
+  refused outright. The action refuses bot actors by default, and a `workflow_run` carries
+  Dependabot as its actor, so `allowed_bots` names `dependabot[bot]` - without it every run failed
+  before Claude started. Secrets: `CLAUDE_CODE_OAUTH_TOKEN` (the subscription, not a per-token API key), and
   `DEPENDABOT_FIX_TOKEN` - a PAT with contents: write, because a `GITHUB_TOKEN` push re-runs no CI.
 - Release compatibility: `CHANGELOG.md` is the curated record (the GitHub release notes are a commit
   list); its **Compatibility** section states what a version number covers — contract, config keys
