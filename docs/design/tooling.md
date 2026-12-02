@@ -87,7 +87,8 @@ version and links here.
 - Docker: every compose file publishes its ports on `${PUBLISH_ADDRESS:-127.0.0.1}` (loopback unless
   that is set; `compose_ports_test.go` refuses a bare `"N:N"`, since published ports bypass a host
   firewall - TODO-3 item 168). `docker compose up --build` (SQLite), `docker compose -f deploy/compose/docker-compose.postgres.yaml
-up --build` (PostgreSQL), `docker compose -f deploy/compose/docker-compose.mysql.yaml up --build` (MySQL), or
+up --build` (PostgreSQL), `docker compose -f deploy/compose/docker-compose.mysql.yaml up --build` (MySQL),
+  `docker compose -f deploy/compose/docker-compose.mariadb.yaml up --build` (MariaDB), or
   `docker compose -f deploy/compose/docker-compose.opensearch.yaml up --build` (SQLite + OpenSearch content
   search, security disabled — demo only) or `docker compose -f
 deploy/compose/docker-compose.opensearch-secured.yaml up --build` (the same with the OpenSearch security
@@ -131,7 +132,8 @@ up --build` adds an all-in-one `grafana/otel-lgtm` service (Grafana `:3000`, OTL
 - Kubernetes: `kubectl apply -k deploy/k8s/overlays/sqlite` (embedded SQLite: one `StatefulSet` +
   a PVC) or `kubectl apply -k deploy/k8s/overlays/postgres` (centralised: one consolidator
   `Deployment` + N replica `Deployment`s over a shared Postgres, mirroring the horizontal-scaling
-  model; `overlays/mysql` is the same over MySQL). The base carries a default-deny `NetworkPolicy`,
+  model; `overlays/mysql` is the same over MySQL, and `overlays/mariadb` patches that over MariaDB).
+  The base carries a default-deny `NetworkPolicy`,
   every overlay pins the image tag, and `examples/` holds an `ExternalSecret` and an `Ingress`. Kustomize base+overlays under `deploy/k8s/` — no Helm; a shared `base/` (namespace,
   token-less ServiceAccount, Service) plus per-overlay `config.json` wired through a
   `configMapGenerator` (content-hashed → auto-rolls on edit). Secrets (DSN, signing key) and the

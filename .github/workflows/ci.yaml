@@ -346,6 +346,7 @@ jobs:
           docker compose config -q
           docker compose -f deploy/compose/docker-compose.postgres.yaml config -q
           docker compose -f deploy/compose/docker-compose.mysql.yaml config -q
+          docker compose -f deploy/compose/docker-compose.mariadb.yaml config -q
           docker compose -f deploy/compose/docker-compose.opensearch.yaml config -q
           docker compose -f deploy/compose/docker-compose.corporate.yaml config -q
 
@@ -400,6 +401,19 @@ jobs:
           docker compose -f deploy/compose/docker-compose.mysql.yaml exec -T mysql \
             mysql -uhippocampus -phippocampus hippocampus -N -e "SELECT id FROM memories" | grep -q "$id"
           docker compose -f deploy/compose/docker-compose.mysql.yaml down
+
+      # The same driver as the MySQL stack, so the case this adds is the stack itself: MariaDB 11's
+      # own healthcheck has to pass before the service starts, and the service has to find it.
+      - name: MariaDB stack smoke test
+        run: |
+          docker compose -f deploy/compose/docker-compose.mariadb.yaml up --build -d
+          timeout 120 sh -c 'until curl -sf http://localhost:8080/healthz; do sleep 2; done'
+          id=$(curl -sf -X POST http://localhost:8080/v1/memories \
+            -H 'Content-Type: application/json' \
+            -d '{"body":"ci mariadb","significance":5}' | jq -r .id)
+          docker compose -f deploy/compose/docker-compose.mariadb.yaml exec -T mariadb \
+            mariadb -uhippocampus -phippocampus hippocampus -N -e "SELECT id FROM memories" | grep -q "$id"
+          docker compose -f deploy/compose/docker-compose.mariadb.yaml down
 
       # Write-through indexing is asynchronous and OpenSearch refreshes are near-real-time, so
       # the search assertion polls rather than expecting the memory immediately.

@@ -9,15 +9,20 @@ repo's two documented deployment models (see [`docs/use-cases.md`](../../docs/us
 | ------------------- | ------------------------------ | ------------------------------------ | ------------------------- |
 | `overlays/sqlite`   | Embedded / instance-per-tenant | one `StatefulSet` (1 replica)        | a `PersistentVolumeClaim` |
 | `overlays/postgres` | Centralised / horizontal scale | consolidator + replica `Deployment`s | shared PostgreSQL         |
-| `overlays/mysql`    | Centralised / horizontal scale | consolidator + replica `Deployment`s | shared MySQL (8.0.20+)¹   |
+| `overlays/mysql`    | Centralised / horizontal scale | consolidator + replica `Deployment`s | shared MySQL (8.0.20+)    |
+| `overlays/mariadb`  | Centralised / horizontal scale | consolidator + replica `Deployment`s | shared MariaDB (10.11+)¹  |
 
-¹ The overlay bundles `mysql:8.4`. The same driver serves MariaDB 10.11+ (detected at startup),
-so a managed MariaDB works as described [below](#using-an-external-managed-database).
+¹ The `mysql` overlay with its bundled database swapped for `mariadb:11.8`; the service runs the
+same `mysql` driver against both and tells them apart at startup. It is a patch rather than a copy:
+the image, the database's readiness probe and the init containers' wait, because MariaDB 11 no
+longer ships the `mysqladmin` the `mysql` overlay calls. Resource names, secret keys and the DSN are
+the `mysql` overlay's. A managed MariaDB needs none of it; use the `mysql` overlay as described
+[below](#using-an-external-managed-database).
 
-All three build on `base/`: the namespace, a token-less `ServiceAccount`, the client-facing
-`Service`, and a default-deny `NetworkPolicy` with the allowances the service needs (see
-[Network policy](#network-policy)). `examples/` holds an `ExternalSecret` and an `Ingress` to adapt.
-None of them is applied by an overlay.
+All four build on `base/` (`mariadb` through `mysql`): the namespace, a token-less `ServiceAccount`,
+the client-facing `Service`, and a default-deny `NetworkPolicy` with the allowances the service
+needs (see [Network policy](#network-policy)). `examples/` holds an `ExternalSecret` and an
+`Ingress` to adapt. None of them is applied by an overlay.
 
 Every overlay pins the image to a release through kustomize's `images:` stanza (`newTag`), never
 `latest`. A node that pulled `latest` afresh could run a newer build than its peers, and a newer
@@ -34,7 +39,8 @@ deploy/k8s/
 ├── overlays/
 │   ├── sqlite/               embedded single instance + PVC
 │   ├── postgres/             1 consolidator + N replicas over shared Postgres
-│   └── mysql/                1 consolidator + N replicas over shared MySQL
+│   ├── mysql/                1 consolidator + N replicas over shared MySQL
+│   └── mariadb/              the mysql overlay, patched onto a bundled MariaDB
 └── examples/                 an ExternalSecret and an Ingress, applied by hand
 ```
 

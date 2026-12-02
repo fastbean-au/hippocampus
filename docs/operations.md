@@ -350,6 +350,7 @@ and `8080` (HTTP gateway). The per-stack configs sit beside each file in
 | Embedded SQLite, database in a named volume (the default)           | `docker compose up --build`                                                          |
 | PostgreSQL                                                          | `docker compose -f deploy/compose/docker-compose.postgres.yaml up --build`           |
 | MySQL                                                               | `docker compose -f deploy/compose/docker-compose.mysql.yaml up --build`              |
+| MariaDB (the same `mysql` driver)                                   | `docker compose -f deploy/compose/docker-compose.mariadb.yaml up --build`            |
 | SQLite + OpenSearch content search (security disabled — demo only)  | `docker compose -f deploy/compose/docker-compose.opensearch.yaml up --build`         |
 | The same with the OpenSearch security plugin (HTTPS + basic auth)   | `docker compose -f deploy/compose/docker-compose.opensearch-secured.yaml up --build` |
 | PostgreSQL + OpenSearch + an OTEL collector (the "corporate" stack) | `docker compose -f deploy/compose/docker-compose.corporate.yaml up --build`          |

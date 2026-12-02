@@ -63,6 +63,14 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+### Added
+
+- **A MariaDB compose stack and Kubernetes overlay.** `deploy/compose/docker-compose.mariadb.yaml`
+  and `deploy/k8s/overlays/mariadb` run the service on MariaDB 11.8 through the `mysql` driver. The
+  MySQL ones do not work with only the image swapped: MariaDB 11 no longer ships the `mysqladmin`
+  their health checks call. The overlay builds on `overlays/mysql` and patches only the image and
+  those checks. See [the Kubernetes manifests](deploy/k8s/README.md).
+
 ## [0.55.1] - 2026-12-02
 
 ### Security

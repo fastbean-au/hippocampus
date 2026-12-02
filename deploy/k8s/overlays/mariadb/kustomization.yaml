@@ -1,0 +1,46 @@
+# The mysql overlay over MariaDB instead of MySQL (TODO-2 item 133). The service runs the same
+# `mysql` driver against both, telling them apart at startup, so this overlay copies nothing: it
+# builds on ../mysql, swaps the bundled database's image, and patches the three places that run a
+# MySQL-only client binary. Apply with:
+#
+#   kubectl apply -k deploy/k8s/overlays/mariadb
+#
+# MariaDB 10.11 or later is required (see docs/configuration.md). The resource names, the secret's
+# keys and the DSN are the mysql overlay's, unchanged. For production, use the mysql overlay as its
+# own kustomization describes - a managed MariaDB needs nothing from this one.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../mysql
+
+images:
+  - name: ghcr.io/fastbean-au/hippocampus
+    newTag: "0.55.1"
+  # The bundled StatefulSet and both wait-for-mysql init containers. 11.8 is the current long-term
+  # release, for the reason mysql.yaml runs 8.4: an in-place major change is a data migration.
+  - name: mysql
+    newName: mariadb
+    newTag: "11.8"
+
+# MariaDB 11 dropped the `mysqladmin` alias the mysql overlay's probes call, so without these the
+# database never turns ready and the init containers wait for it forever. healthcheck.sh is the
+# image's own probe and authenticates as the healthcheck user the entrypoint creates. The init
+# containers' ping needs --skip-ssl: an 11.4+ client verifies the server's certificate by default,
+# the server's is self-signed, and the failed handshake reads as a server that is not up yet. A
+# ping is only asking whether anything answers - "access denied" counts as up - so it needs no TLS.
+patches:
+  - target:
+      kind: StatefulSet
+      name: hippocampus-mysql
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/readinessProbe/exec/command
+        value: ["healthcheck.sh", "--connect", "--innodb_initialized"]
+  - target:
+      kind: Deployment
+      name: hippocampus-(consolidator|replica)
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/initContainers/0/command/2
+        value: until mariadb-admin --skip-ssl ping -h hippocampus-mysql --silent; do echo waiting for mariadb; sleep 2; done

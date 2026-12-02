@@ -50,7 +50,7 @@ transports can require a signed JWT bearer token (`auth.method`: `none`/`hmac`/`
 - Fuzz one target: `go test ./hippocampus -run '^$' -fuzz '^FuzzRedactEndpoint$' -fuzztime 2m`.
 - Vulnerability scan: `scripts/govulncheck.sh`. Grafana alert provisioning: `scripts/check-grafana-alerts.sh`.
 - Demo soak: `./demo/run.sh`. Compose stacks: see `deploy/compose/README.md`. Kubernetes:
-  `kubectl apply -k deploy/k8s/overlays/<sqlite|postgres|mysql>`.
+  `kubectl apply -k deploy/k8s/overlays/<sqlite|postgres|mysql|mariadb>`.
 - Offline modes of the service binary, each runs and exits: `--version`, `--check-config`,
   `--schema-version`, `--mint-token --client-id <id> --role <tier> --ttl 24h`, `--backup <path>`,
   `--backfill-search [--reindex]`, `--reencrypt`.

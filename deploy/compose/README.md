@@ -12,6 +12,7 @@ Run every command from the repository root, since each file builds the service i
 | SQLite (the default) | `docker compose up --build` | the service on an embedded store in a named volume. The file is `docker-compose.yaml` at the repository root |
 | PostgreSQL | `docker compose -f deploy/compose/docker-compose.postgres.yaml up --build` | the service on PostgreSQL |
 | MySQL | `docker compose -f deploy/compose/docker-compose.mysql.yaml up --build` | the service on MySQL 8 |
+| MariaDB | `docker compose -f deploy/compose/docker-compose.mariadb.yaml up --build` | the service on MariaDB 11.8, through the same `mysql` driver and the MySQL stack's config |
 | OpenSearch | `docker compose -f deploy/compose/docker-compose.opensearch.yaml up --build` | SQLite plus an OpenSearch content index, with OpenSearch's security plugin off |
 | OpenSearch, secured | `docker compose -f deploy/compose/docker-compose.opensearch-secured.yaml up --build` | the same with HTTPS and basic auth to OpenSearch; set `OPENSEARCH_ADMIN_PASSWORD` first |
 | Corporate | `docker compose -f deploy/compose/docker-compose.corporate.yaml up --build` | the centralised shape: PostgreSQL plus OpenSearch, with a stateless service container |

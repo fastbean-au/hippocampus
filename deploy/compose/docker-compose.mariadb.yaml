@@ -1,0 +1,76 @@
+# Hippocampus backed by MariaDB. The service runs its `mysql` driver against MariaDB, telling the
+# two apart at startup, so this stack mounts the MySQL stack's config unchanged and only points the
+# DSN at the mariadb service. Persistence lives in the mariadb volume, so the hippocampus container
+# itself is stateless and needs no data volume.
+#
+#   docker compose -f deploy/compose/docker-compose.mariadb.yaml up --build
+#
+# MariaDB 10.11 or later is required. The image is the 11.8 long-term release, and its healthcheck
+# is the image's own healthcheck.sh, because MariaDB 11 no longer ships the `mysqladmin` the MySQL
+# stack's healthcheck calls.
+#
+# Note consolidation.walTriggerBytes is not supported with the MySQL driver (it measures SQLite's
+# on-disk WAL file, which has no MariaDB counterpart) — the service refuses to start with it set.
+# Both capacity axes (consolidation.capacityMemories / capacityBytes) work as usual.
+
+services:
+  hippocampus:
+    build: ../..
+    ports:
+      - "${PUBLISH_ADDRESS:-127.0.0.1}:50051:50051" # gRPC
+      - "${PUBLISH_ADDRESS:-127.0.0.1}:8080:8080" # HTTP/JSON gateway (+ /healthz)
+      - "${PUBLISH_ADDRESS:-127.0.0.1}:9464:9464" # Prometheus scrape endpoint (only listening when PROMETHEUS=true)
+    volumes:
+      - ./config.mysql.json:/etc/hippocampus/config.json:ro
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    environment:
+      # The one difference from the MySQL stack's config: the database's host name.
+      HIPPOCAMPUS_STORAGE_MYSQL_DSN: "hippocampus:hippocampus@tcp(mariadb:3306)/hippocampus"
+      # Ship metrics/traces to the otel-lgtm collector only when OBSERVABILITY is set and the
+      # `observability` profile is active; off by default so no export failures are logged.
+      HIPPOCAMPUS_OBSERVABILITY_METRICS_ENABLED: "${OBSERVABILITY:-false}"
+      HIPPOCAMPUS_OBSERVABILITY_TRACING_ENABLED: "${OBSERVABILITY:-false}"
+      HIPPOCAMPUS_OBSERVABILITY_OTLP_ENDPOINT: "otel-lgtm:4317"
+      HIPPOCAMPUS_OBSERVABILITY_OTLP_INSECURE: "true"
+      # The scrape endpoint, the pull half of the same metrics. Separate from OBSERVABILITY
+      # because it needs no collector at all: PROMETHEUS=true publishes them on :9464 for a
+      # Prometheus (or a curl) to read, which is what the rule files in
+      # deploy/observability/ are written against.
+      HIPPOCAMPUS_OBSERVABILITY_PROMETHEUS_ENABLED: "${PROMETHEUS:-false}"
+
+  mariadb:
+    image: mariadb:11.8
+    environment:
+      MARIADB_USER: hippocampus
+      MARIADB_PASSWORD: hippocampus
+      MARIADB_DATABASE: hippocampus
+      MARIADB_ROOT_PASSWORD: hippocampus
+    volumes:
+      - mariadb-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  # All-in-one observability backend (Grafana on :3000). Off by default; started only with
+  # `--profile observability`. See docker-compose.yaml for the OBSERVABILITY=true invocation.
+  otel-lgtm:
+    image: grafana/otel-lgtm:latest
+    profiles: ["observability"]
+    ports:
+      - "${PUBLISH_ADDRESS:-127.0.0.1}:3000:3000" # Grafana UI
+      - "${PUBLISH_ADDRESS:-127.0.0.1}:4317:4317" # OTLP/gRPC ingest
+    environment:
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /otel-lgtm/grafana/conf/provisioning/dashboards/custom/hippocampus.json
+    volumes:
+      - ./observability/hippocampus-dashboard.json:/otel-lgtm/grafana/conf/provisioning/dashboards/custom/hippocampus.json:ro
+      - ./observability/dashboards-provider.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/custom.yaml:ro
+      # Alert rules, provisioned alongside the dashboard so the stack alerts as well as draws.
+      # No contact point is provisioned, so firing rules are visible under Alerting > Alert rules.
+      - ./observability/alerting-rules.yaml:/otel-lgtm/grafana/conf/provisioning/alerting/hippocampus.yaml:ro
+
+volumes:
+  mariadb-data:
