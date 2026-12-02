@@ -106,10 +106,11 @@ REPOS = [
 # report that is always red is one that stops being read - which is the failure this whole check
 # exists to avoid, arriving by the other door.
 #
-# `package.json` is deliberately ABSENT from the list, and `ships_nothing` asks the file instead:
-# a change there ships only if it touches a runtime `dependency`, which esbuild bundles. Since item
-# 196 the plugin has one - `hippocampus-client`, raised by every service release's bump - so a
-# merged bump IS work awaiting a plugin release, as it should be: it changes `main.js`.
+# `package.json` and its lockfile are deliberately ABSENT from the list, and `ships_nothing` asks the
+# lockfile instead: a change there ships only if it moves a package that is not development-only,
+# which is what esbuild bundles. Since item 196 the plugin has three - `hippocampus-client`, raised
+# by every service release's bump, and the two it brings - so a merged bump IS work awaiting a plugin
+# release, as it should be: it changes `main.js`.
 SHIPS = {
     "hippocampus-obsidian": ("src/", "styles.css", "manifest.json"),
 }
@@ -149,9 +150,11 @@ RAISED_BY = {
     "homebrew-tap": "the service's own bump-homebrew job",
 }
 
-# The file whose runtime dependencies are bundled into what ships. Read whenever it is among what
-# changed, which is the only case where its answer can matter.
-BUNDLED_MANIFEST = "package.json"
+# The file naming the packages that are bundled into what ships. The lockfile rather than
+# `package.json`, because it is what `npm ci` builds a release from: it carries the transitive
+# packages too, and marks the ones only development needs. Read whenever it is among what changed,
+# which is the only case where its answer can matter.
+BUNDLED_LOCKFILE = "package-lock.json"
 
 GOMOD_PIN = re.compile(r"^\s*github\.com/fastbean-au/hippocampus (v\S+)$", re.MULTILINE)
 FORMULA_PIN = re.compile(r"/releases/download/(v[^/]+)/")
@@ -219,6 +222,31 @@ def extract_pin(kind, text):
         return found.group(1) if found else None
 
     return None
+
+
+def bundled_packages(text):
+    """The packages a lockfile bundles into a release, or None when it cannot be read."""
+    if text is None:
+        return None
+
+    try:
+        packages = json.loads(text).get("packages")
+
+    except (json.JSONDecodeError, AttributeError):
+        return None
+
+    # A lockfile from before version 2 has no `packages`, and an empty answer there would compare
+    # equal to another one.
+    if not packages:
+        return None
+
+    # The entry with no path is the plugin itself, which carries its version and the development
+    # dependencies' ranges.
+    return {
+        path: (package.get("version"), package.get("resolved"), package.get("integrity"))
+        for path, package in packages.items()
+        if path and not package.get("dev")
+    }
 
 
 def version(tag):
@@ -403,7 +431,7 @@ class Status:
         self.commits = []
         self.changed = []
         self.files_truncated = False
-        self.bundles_dependencies = False
+        self.bundle_changed = False
         self.pin_behind = False
 
     @property
@@ -422,7 +450,7 @@ class Status:
         if self.files_truncated or not self.changed:
             return False
 
-        if self.bundles_dependencies:
+        if self.bundle_changed:
             return False
 
         return not any(f.startswith(prefix) for f in self.changed for prefix in ships)
@@ -433,6 +461,20 @@ class Status:
             return False
 
         return self.unreleased > 0 and not self.ships_nothing
+
+    @property
+    def tag_is_taken(self):
+        """Is the tag a release-on-bump job would derive from `main` one already released?
+
+        A repository whose tag follows the service's derives that tag from its pin, so commits that
+        leave the pin alone - a dependency bump - have nothing to be released as until it moves.
+        """
+        if self.line != "service":
+            return False
+
+        pinned, released = version(self.pin_on_main), version(self.release)
+
+        return bool(pinned and released and pinned <= released)
 
     @property
     def pin_is_stale(self):
@@ -486,21 +528,15 @@ def collect(repo, pin_path, pin_kind, line, dispatched, hub_tag, token):
                 len(status.changed) >= 300 or compare.get("total_commits", 0) > len(status.commits)
             )
 
-    # One extra read, and only where it can change the verdict: a repository on its own line whose
-    # manifest is among what changed. A build-tooling bump leaves the release identical; a runtime
+    # Two extra reads, and only where they can change the verdict: a repository on its own line whose
+    # lockfile is among what changed. A build-tooling bump leaves the release identical; a runtime
     # dependency is bundled into it and does not.
-    if SHIPS.get(repo) and BUNDLED_MANIFEST in status.changed:
-        manifest = file_at(repo, BUNDLED_MANIFEST, "main", token)
+    if SHIPS.get(repo) and BUNDLED_LOCKFILE in status.changed:
+        before = bundled_packages(file_at(repo, BUNDLED_LOCKFILE, status.release, token))
+        after = bundled_packages(file_at(repo, BUNDLED_LOCKFILE, "main", token))
 
-        if manifest is None:
-            # Unreadable means unknown, and unknown must not read as "nothing shipped".
-            status.bundles_dependencies = True
-        else:
-            try:
-                status.bundles_dependencies = bool(json.loads(manifest).get("dependencies"))
-
-            except json.JSONDecodeError:
-                status.bundles_dependencies = True
+        # Unreadable means unknown, and unknown must not read as "nothing shipped".
+        status.bundle_changed = before is None or after is None or before != after
 
     # Behind by number is not behind: a pin that only misses releases changing nothing it consumes
     # is current, and is not dispatched to either (see SURFACE).
@@ -630,10 +666,29 @@ def main():
     report(rows, dash(hub_tag), legend, statuses if args.verbose else None)
 
     actions = []
+    noted = []
 
     for s in statuses:
         if s.needs_release:
-            if s.line == "service":
+            if s.tag_is_taken:
+                # Re-running release-on-bump derives a tag that is already published, and does
+                # nothing. What gives these commits a tag is a newer pin. A stale pin is reported
+                # below with the same advice.
+                if s.pin_is_stale:
+                    pass
+                elif version(hub_tag) and version(hub_tag) > version(s.release):
+                    actions.append(
+                        f"{s.name}: {s.unreleased} unreleased, and {s.release} is already released. "
+                        f"Nothing it consumes changed by {hub_tag}, so it was not dispatched: run its "
+                        f"bump workflow with tag {hub_tag} and merge the pull request, which releases "
+                        f"them as {hub_tag}."
+                    )
+                else:
+                    noted.append(
+                        f"{s.name}: {s.unreleased} unreleased, and {s.release} is already released — "
+                        f"its tag follows the service's, so these wait for the next service release."
+                    )
+            elif s.line == "service":
                 want = s.pin_on_main or hub_tag
                 actions.append(
                     f"{s.name}: {s.unreleased} unreleased — release {want}. Its release-on-bump job "
@@ -672,10 +727,11 @@ def main():
                 )
             )
 
-    # Reported, never actioned: a repository whose unreleased commits ship nothing is information
-    # about why its number is behind, not a task. Keeping the two apart is what lets the standing
+    # Reported, never actioned: a repository whose unreleased commits ship nothing, like one whose
+    # commits have no tag to be released as yet, is information about why its number is behind, not a
+    # task. Keeping the two apart is what lets the standing
     # issue close.
-    noted = [
+    noted += [
         f"{s.name}: {s.unreleased} unreleased, none of it touching {', '.join(SHIPS[s.name])} — "
         f"a release would ship an identical plugin, so there is nothing here to cut."
         for s in statuses

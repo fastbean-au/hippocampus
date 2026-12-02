@@ -221,10 +221,13 @@ up --build` adds an all-in-one `grafana/otel-lgtm` service (Grafana `:3000`, OTL
     service release and ships `main.js` built from `src/`, so counting those would leave it
     permanently red — and a report that is always red stops being read, which is the same failure by
     the other door. Only a complete comparison can prove nothing shipped, so a truncated file list,
-    an empty one, or a `package.json` whose runtime `dependencies` are bundled into the release all
-    report rather than go quiet. `hippocampus-llamaindex`, `hippocampus-langgraph` and
+    an empty one, or a lockfile that cannot be read all report rather than go quiet. A
+    `package-lock.json` change counts only when it moves a package that is not development-only,
+    since those are the ones bundled into `main.js`. `hippocampus-llamaindex`, `hippocampus-langgraph` and
     `hippocampus-otel-collector` now tag themselves from the pin when a bump lands (`release-on-bump` in each, dispatching their own
-    `Release` because a `GITHUB_TOKEN`-created tag triggers no `push: tags:` event);
+    `Release` because a `GITHUB_TOKEN`-created tag triggers no `push: tags:` event). A commit there that
+    leaves the pin alone has no tag to be released as, so it is an action only once a newer service
+    release exists to bump to by hand, and is otherwise noted;
     `hippocampus-obsidian` is deliberately manual, its tag being a user-facing plugin version.
     (4) A pin is stale only when something the satellite **consumes** moved — its `SURFACE` entry,
     path prefixes in this repository — not when its number is lower, and `--dispatch-targets` asks

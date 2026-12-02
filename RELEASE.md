@@ -426,7 +426,9 @@ nothing executes is exactly what drifts.
   Two satellites tag themselves when a bump lands, so most of the time this should report nothing —
   a gap there means a `release-on-bump` job did not run — re-run **Release on bump** from that
   repository's Actions tab, which derives the tag from the pin again and does the rest — while
-  `hippocampus-obsidian` is always a decision rather than a gap. The same script runs weekly in the `family-status` workflow, which
+  `hippocampus-obsidian` is always a decision rather than a gap. A satellite carrying only its own
+  dependency bumps is released by running its bump workflow with the new service tag, which the
+  report says when it applies. The same script runs weekly in the `family-status` workflow, which
   keeps one standing issue open while anything is outstanding, so forgetting this check costs a week
   rather than seven releases. **Ask the day after the release, not the minute after:** a satellite's
   bump pull request has to merge before its own release can follow, so asking immediately reports
