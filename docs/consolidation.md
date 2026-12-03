@@ -546,9 +546,8 @@ measures the _stored_ size of `body` and `metadata`, which is what makes
 [body compression](performance.md#body-compression) translate into retention rather than merely
 into a smaller file: the same `capacityBytes` holds proportionally more memories, short of the
 ratio itself because the estimate also charges a flat per-row allowance that does not compress.
-What that figure deliberately excludes is the forgotten log itself: on SQLite its pages are
-subtracted, and the server drivers count live memory, event and link rows explicitly. The record
-of what was evicted must never become the reason something else is evicted.
+What else it counts, and what it deliberately does not, is set out once in
+[What counts toward `capacityBytes`](#what-counts-toward-capacitybytes).
 
 The schema itself is written once, for all three dialects, in `coreSchemaStatements`
 (`db/dialect.go`); each driver's `initSchema`/`initPostgresSchema`/`initMySQLSchema` issues it and
@@ -684,11 +683,12 @@ cannot hold one at all when the arrival rate is not stationary: when everything 
 young, significant, or recently recalled, nothing falls below the deletion threshold no matter
 how full the store is. This is the closed-loop half of [Forgetting modes](#forgetting-modes) —
 reach for it when the store's size is a constraint rather than a consequence.
-`consolidation.capacityBytes` (0 disables the mechanism) sets a hard target. After the normal consolidation passes, each sleep cycle measures the store's live bytes
-(on SQLite, the database's pages excluding those already freed but not yet vacuumed; on
-Postgres, an estimate from the live rows themselves — see [Storage](configuration.md#storage)) and, if the
-target is exceeded, deletes memories in ascending order of their current decayed value until
-the excess is reclaimed, then compacts the database.
+`consolidation.capacityBytes` (0 disables the mechanism) sets a hard target. After the normal
+consolidation passes, each sleep cycle measures the store's used bytes (an estimate from the live
+rows, the same definition on every driver; see
+[What counts toward `capacityBytes`](#what-counts-toward-capacitybytes)) and, if the target is
+exceeded, deletes memories in ascending order of their current decayed value until the excess is
+reclaimed, then compacts the database.
 
 `consolidation.capacityBytesFloor` adds hysteresis: once the target is crossed, eviction
 reclaims down to the floor rather than the target itself, leaving headroom so the store does
@@ -701,6 +701,59 @@ its last memory is deleted along with it. Unlike consolidation, eviction ignores
 `consolidation.minimumAgeInDays` — the bound must be achievable even when everything in the
 store is fresh. The one age-based protection eviction _does_ honour is the minimum retention
 floor below.
+
+### What counts toward `capacityBytes`
+
+`used_bytes`, the figure `capacityBytes` and `capacityBytesFloor` are compared against, has one
+definition on every driver:
+
+> each memory's stored body and metadata, a fixed allowance per memory, event and link, and the
+> content index's share.
+
+It is an **estimate from the live rows**, not a measurement of the disk, and that is deliberate. No
+server returns the space a `DELETE` frees to the filesystem, so a file-size reading would plateau at
+its high-water mark and eviction would chase a figure that cannot drop. Because the estimate is
+built from the same per-row figures eviction uses to predict what a deletion frees, the two are exact
+complements: a pass estimated to free N bytes lowers the next reading by exactly N. The bodies count
+**as stored**, so [body compression](performance.md#body-compression) shows up as headroom. The
+allowances are measured per dialect and held to real storage by a test; they land within about 10%
+of the disk the counted tables really occupy.
+
+| Table                                       | Counted       | What it holds                                                                    |
+| ------------------------------------------- | ------------- | -------------------------------------------------------------------------------- |
+| `memories`                                  | counted       | each memory's stored body and metadata, plus a per-row allowance                 |
+| `events`                                    | counted       | each event's name, description and metadata, plus a per-row allowance           |
+| `memory_links`                              | counted       | a per-row allowance per link                                                     |
+| `event_links`                               | counted       | a per-row allowance per link                                                     |
+| `memories_fts`                              | counted       | the [content index](configuration.md#content-search)'s share, where the store keeps one |
+| `memory_tombstones`                         | not counted   | the [forgotten log](operations.md#what-was-forgotten--the-forgotten-log)          |
+| `search_outbox`                             | not counted   | the [delete outbox](configuration.md#the-delete-outbox)                          |
+| `callback_queue`                            | not counted   | [deletion callbacks](operations.md#being-told-what-was-forgotten--outbound-callbacks) waiting to be sent |
+| `change_log`                                | not counted   | the [change log](configuration.md#the-change-log)                                |
+| `significance_levels`                       | not counted   | the [significance registry](api.md#the-registry-forgets-too)                     |
+| `instances`                                 | not counted   | the [peer registry](operations.md#seeing-the-deployment) (server drivers)         |
+| `schema_migrations`                         | not counted   | the schema ledger                                                                |
+| `encryption_keys`                           | not counted   | the key ledger for [encryption at rest](configuration.md#encryption-at-rest)     |
+| `memories.external_bytes`                   | separate axis | the payload a memory points at elsewhere: [`capacityExternalBytes`](#the-external-capacity-axis) |
+
+Nothing that records what happened to the counted rows is counted. Each of those tables grows
+precisely when something is going wrong (deletions backing up, a receiver down, every write being
+logged), so counting it would let the record of what was evicted evict live memories to make room
+for itself. The registries and ledgers are small and bounded by their own rules. None of them is
+excluded from the **disk**: size it for `capacityBytes` plus the caps of whatever you have enabled
+(see [the capacity target bounds the memories, not the
+database](operations.md#the-capacity-target-bounds-the-memories-not-the-database)).
+
+Two things are measured beside the estimate and never regulated on. `GetConsolidationStatus.ancillary`
+reports the excluded tables, and `GetConsolidationStatus.footprint` (the `hippocampus.disk_bytes`
+gauge) reports what the counted tables really occupy: per index on PostgreSQL, per table on MySQL
+and MariaDB, and as the pages in use on SQLite. Read it against `used_bytes`. The gap is space the
+engine has not handed back, which on the server drivers is mostly
+[index bloat](operations.md#index-bloat-on-the-server-drivers).
+
+Before 0.57.0 SQLite took `used_bytes` from its pages in use instead, less the excluded tables. That
+counted the registry, the ledgers and the slack in partly filled pages, so the same data read larger
+on SQLite than the estimate does, and a SQLite store's `used_bytes` drops once on upgrade.
 
 ## The external capacity axis
 

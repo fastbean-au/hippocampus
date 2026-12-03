@@ -73,14 +73,11 @@ func indexVerdict(in bool) string {
 func documentedMemoryColumns(t *testing.T) map[string]string {
 	t.Helper()
 
-	source, err := os.ReadFile(filepath.Join("..", "docs", "consolidation.md"))
-	if err != nil {
-		t.Fatalf("failed to read the consolidation guide: %s", err.Error())
-	}
+	section := docSection(t, "consolidation.md", "## What a sleep cycle reads")
 
 	columns := map[string]string{}
 
-	for _, line := range strings.Split(string(source), "\n") {
+	for _, line := range section {
 		row := documentedColumnPattern.FindStringSubmatch(line)
 		if row == nil {
 			continue
@@ -108,4 +105,48 @@ func namedColumns(list string) map[string]bool {
 	}
 
 	return columns
+}
+
+// docSection returns the lines of one section of a page under docs/, from its heading to the next
+// heading at the same level or above, so a guard reading one table cannot pick up the rows of
+// another on the same page.
+func docSection(t *testing.T, page string, heading string) []string {
+	t.Helper()
+
+	source, err := os.ReadFile(filepath.Join("..", "docs", page))
+	if err != nil {
+		t.Fatalf("failed to read docs/%s: %s", page, err.Error())
+	}
+
+	level := strings.Index(heading, " ")
+
+	var (
+		section []string
+		inside  bool
+	)
+
+	for _, line := range strings.Split(string(source), "\n") {
+		if line == heading {
+			inside = true
+
+			continue
+		}
+
+		if inside && strings.HasPrefix(line, "#") {
+			hashes := len(line) - len(strings.TrimLeft(line, "#"))
+			if hashes <= level {
+				break
+			}
+		}
+
+		if inside {
+			section = append(section, line)
+		}
+	}
+
+	if !inside {
+		t.Fatalf("docs/%s has no '%s' section - the heading changed", page, heading)
+	}
+
+	return section
 }

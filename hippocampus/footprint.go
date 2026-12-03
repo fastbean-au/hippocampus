@@ -15,7 +15,8 @@ import (
 
 // What the capacity target is true about, and what the disk says.
 //
-// db/footprint.go carries the finding and why the estimate stays an estimate. This is the half that
+// db/footprint.go carries the finding and why the estimate stays an estimate on every driver, SQLite
+// included since TODO-3 item 213, whose pages in use became this report. This is the half that
 // publishes it: one measurement per sleep cycle, a gauge per index, and the reading cached for
 // GetConsolidationStatus to serve.
 //
@@ -33,9 +34,8 @@ import (
 // operator's own indexes cannot make the series count grow without bound.
 //
 // The estimate travels WITH the measurement. The gap is the finding, not either figure alone, and
-// used_bytes is published only when a byte capacity target is set - so a deployment with no target
-// would otherwise have the measurement and nothing to read it against. This carries the estimate
-// into the same snapshot, taken from the same cycle.
+// two gauges are two readings a dashboard has to pair up itself. This carries the estimate into the
+// same snapshot, taken from the same cycle.
 //
 // A failure leaves the previous measurement standing, exactly as recordAncillaryStorage does and
 // for the same reason: a stale reading with an older measured_at can be interpreted, and a fresh

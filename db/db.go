@@ -700,9 +700,9 @@ type Server interface {
 // today by *DB. It covers exactly the methods those callers currently use, so a second backend
 // (e.g. a client/server SQL database) can be swapped in without touching call sites.
 //
-// UsedBytes, WALBytes, and Preserve carry SQLite-specific semantics today (PRAGMA page accounting,
-// an on-disk WAL file, incremental vacuum). A non-SQLite implementation is free to give them
-// different mechanics as long as UsedBytes/Preserve keep meaning "logical bytes used"/"compact",
+// WALBytes and Preserve carry SQLite-specific semantics today (an on-disk WAL file, incremental
+// vacuum). A non-SQLite implementation is free to give them different mechanics as long as Preserve
+// keeps meaning "compact",
 // and WALBytes returns 0 where there is no comparable on-disk WAL to measure (as it already does
 // for the in-memory database used by tests).
 // Every method that performs database work takes a context.Context as its first parameter, so an
@@ -892,7 +892,7 @@ type Store interface {
 	UsedBytes(ctx context.Context) (int64, error)
 
 	// AncillaryStorage is what UsedBytes deliberately does NOT count: the forgotten log, the search
-	// outbox and the callback queue. Reported rather than folded in - the exclusion is correct, and
+	// outbox, the callback queue and the change log. Reported rather than folded in - the exclusion is correct, and
 	// what was missing was any way to see how large the excluded part had grown. See db/ancillary.go.
 	AncillaryStorage(ctx context.Context, bounds AncillaryBounds) (AncillaryStorage, error)
 
@@ -1192,59 +1192,89 @@ func (d *DB) hasColumn(table string, column string) (bool, error) {
 	return exists, nil
 }
 
-// UsedBytes returns the store's logical live size — the figure compared against the byte
-// capacity target, so space already freed by consolidation but not yet reclaimed must not count
-// against it. For SQLite that is the database's pages excluding the freelist (the size the file
-// would have after a full compaction); for the server drivers it is estimated from the live rows
-// themselves (see usedBytesLiveRows), since no file-size measure on either server ever shrinks
-// after deletes.
+// UsedBytes returns the store's logical live size - the figure compared against the byte capacity
+// target. It has one definition on every driver: each memory's stored body and metadata, a fixed
+// allowance per memory, event and link, and the content index's share (see usedBytesLiveRows and
+// docs/consolidation.md, "What counts toward capacityBytes").
+//
+// It is an estimate on every driver, deliberately. On the servers no file-size measure ever shrinks
+// after a delete, so eviction would chase a figure that cannot drop. On SQLite a page count could
+// shrink, and until TODO-3 item 213 it was what this returned - but it counted everything not
+// explicitly subtracted (the registry, the ledger, the slack in partly filled pages), so the same
+// data read differently per driver, and eviction's freed-bytes estimate was not the complement of the
+// figure it was checked against. What the pages say is reported beside this instead, as
+// StorageFootprint.
+//
+// Nothing that records what happened to the counted rows is counted - the forgotten log, the search
+// outbox, the callback queue and the change log - and that is by construction rather than by
+// subtraction: the estimate sums only the tables it names. See AncillaryStorage.
 func (d *DB) UsedBytes(ctx context.Context) (int64, error) {
 	log.Trace("func() db.UsedBytes")
 
-	if !d.dialect().pageAccounting {
-		return d.usedBytesLiveRows(ctx)
-	}
+	return d.usedBytesLiveRows(ctx)
+}
+
+// usedBytesLiveRows estimates the store's live logical size on every driver: every row's
+// payload bytes plus the same per-row allowance eviction uses when estimating the bytes a deletion
+// will free, so the two measures converge - evicting rows estimated to free N bytes lowers this
+// figure by exactly N. Both come from memoriesFootprint/rowsFootprint, which is what keeps them
+// converged; see memoryFootprint for what the allowance covers and the one direction it errs in.
+//
+// A file-size measure (pg_database_size, information_schema table sizes) would be cheaper to
+// read but is wrong here: neither server returns space freed by DELETE to the filesystem —
+// Postgres's autovacuum and InnoDB's purge only make it internally reusable — so the reading
+// would plateau at its high-water mark, and once past the capacity target, eviction would fire
+// every cycle draining live memories without the figure ever dropping. Live-row accounting
+// shrinks the moment rows are deleted. SQLite uses it too, so that one definition holds everywhere
+// (see UsedBytes). octet_length (a LENGTH synonym on MySQL, and a byte count on SQLite's text and
+// blobs alike) reads a stored value's byte size without loading the content, so the cost is one
+// scan of the two tables per reading.
+//
+// memories.external_bytes is deliberately NOT summed here. It measures a payload in another system,
+// and this figure is what the store's own capacity target and its own eviction estimate are compared
+// against; adding it would make eviction chase bytes that deleting a memory does not return to this
+// disk. It is its own axis - see DB.ExternalBytes.
+func (d *DB) usedBytesLiveRows(ctx context.Context) (int64, error) {
+	log.Trace("func() db.usedBytesLiveRows")
+
+	var (
+		memoryRows, memoryBytes, memoryIndexedBytes int64
+		eventRows, eventBytes                       int64
+		linkRows                                    int64
+	)
 
 	ctx, cancel := d.opContext(ctx)
 	defer cancel()
 
-	var pageCount, freelistCount, pageSize int64
-
-	if err := d.queryRow(ctx, `PRAGMA page_count`).Scan(&pageCount); err != nil {
-		log.Errorf("failed to read page_count: %s", err.Error())
+	if err := d.queryRow(
+		ctx,
+		// The counts and the sums come back separately rather than as one total because the
+		// arithmetic over them is done in Go: see memoriesFootprint for why it is not done here.
+		// Link rows are counted at the flat per-row overhead like everything else: an edge is two
+		// ids and two integers, with no variable payload of its own worth measuring. Metadata is
+		// measured rather than absorbed into that overhead - it is client-supplied and bounded well
+		// above it (types.MaxMetadataBytes), and this figure must stay the exact complement of
+		// EvictMemories' freed-bytes estimate, which measures it too.
+		`SELECT
+			(SELECT COUNT(*) FROM memories),
+			(SELECT COALESCE(SUM(octet_length(body) + `+d.metadataBytesExpr("")+`), 0) FROM memories),
+			(SELECT COALESCE(SUM(COALESCE(indexed_bytes, octet_length(body))), 0) FROM memories),
+			(SELECT COUNT(*) FROM events),
+			(SELECT COALESCE(SUM(
+				octet_length(name) + octet_length(description) + `+d.metadataBytesExpr("")+`
+			), 0) FROM events),
+			(SELECT COUNT(*) FROM memory_links) + (SELECT COUNT(*) FROM event_links)`,
+	).Scan(&memoryRows, &memoryBytes, &memoryIndexedBytes, &eventRows, &eventBytes, &linkRows); err != nil {
+		log.Errorf("failed to estimate used bytes: %s", err.Error())
 
 		return 0, err
 	}
 
-	if err := d.queryRow(ctx, `PRAGMA freelist_count`).Scan(&freelistCount); err != nil {
-		log.Errorf("failed to read freelist_count: %s", err.Error())
+	used := d.memoriesFootprint(memoryRows, memoryBytes, memoryIndexedBytes) +
+		d.rowsFootprint(eventRows, eventBytes) +
+		d.rowsFootprint(linkRows, 0)
 
-		return 0, err
-	}
-
-	if err := d.queryRow(ctx, `PRAGMA page_size`).Scan(&pageSize); err != nil {
-		log.Errorf("failed to read page_size: %s", err.Error())
-
-		return 0, err
-	}
-
-	// The forgotten log, the search outbox and the callback queue are excluded: page accounting
-	// measures the whole file, so counting any of them would let the record of what was deleted
-	// drive the eviction of live memories. The outbox is the sharper version of that, since it grows
-	// precisely when deletions are backing up, and the callback queue is sharper again - it grows
-	// when a receiver is down AND it can carry memory bodies, so without this the news that memories
-	// were evicted would evict memories to make room for itself. The server drivers count live
-	// memory/event/link rows explicitly and so exclude all three already. See tombstoneBytes,
-	// searchOutboxBytes and callbackQueueBytes. The change log is a fourth, excluded for the same
-	// reason as the forgotten log: it grows with every write, so counting it would make writing
-	// evict (changeLogBytes).
-	used := (pageCount-freelistCount)*pageSize -
-		d.tombstoneBytes(ctx) -
-		d.searchOutboxBytes(ctx) -
-		d.callbackQueueBytes(ctx) -
-		d.changeLogBytes(ctx)
-
-	return max(used, 0), nil
+	return used, nil
 }
 
 // ExternalBytes returns the total size of the payloads the store's memories POINT AT, in whatever

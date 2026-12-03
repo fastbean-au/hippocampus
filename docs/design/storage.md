@@ -92,10 +92,11 @@ session-scoped advisory lock — the single-consolidator lock — on a dedicated
 startup so a second consolidating instance against the same database fails fast; opened with
 `consolidate` false it skips the lock and runs as a read/write replica (horizontal scaling).
 `UsedBytes`
-estimates live rows (payload `octet_length` + `evictionRowOverheadBytes` per row — deliberately
-NOT a file-size measure, which never shrinks after deletes on Postgres and would make eviction
-chase a figure that cannot drop; keep it the exact complement of `EvictMemories`' freed-bytes
-estimate); `walTriggerBytes` stays rejected in `initStore` (no client-visible WAL file) and
+estimates live rows on every driver, SQLite included since TODO-3 item 213 (payload
+`octet_length` + the dialect's per-row allowance — deliberately NOT a file-size measure, which never
+shrinks after deletes on Postgres and would make eviction chase a figure that cannot drop; keep it
+the exact complement of `EvictMemories`' freed-bytes estimate; SQLite's pages in use are reported
+as its `StorageFootprint` instead); `walTriggerBytes` stays rejected in `initStore` (no client-visible WAL file) and
 `Preserve` is a no-op (autovacuum). MySQL (`go-sql-driver/mysql`, `mysql.go`, requires MySQL
 8.0.20+): same shape as Postgres — the instance lock is a schema-scoped `GET_LOCK` on a pinned
 connection, `UsedBytes` shares the live-row estimate (`usedBytesLiveRows`), `Preserve` is a

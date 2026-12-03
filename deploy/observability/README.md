@@ -58,8 +58,9 @@ after a delete — so the estimate can be exactly right while the database is se
 A store that forgets is a store whose indexes bloat, because `VACUUM` marks a B-tree page reusable
 and never repacks it. The first rule says the gap has opened; the second says which index to
 `REINDEX`. With `storage.indexRebuild.enabled` the consolidator rebuilds those indexes itself, and
-the second rule then fires only for an index it is failing to rebuild. Both are silent on SQLite, which publishes no `disk_bytes`; on MySQL only the first
-fires, since it reports its indexes per table rather than per index — see
+the second rule then fires only for an index it is failing to rebuild. On MySQL and SQLite only the
+first fires: MySQL reports its indexes per table rather than per index, and SQLite reports one
+figure for the counted tables together — see
 [index bloat on the server drivers](../../docs/operations.md#index-bloat-on-the-server-drivers).
 
 Both carry an absolute floor — 64 MiB of disk for the first, 16 MiB of index for the second — and

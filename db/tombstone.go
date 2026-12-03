@@ -734,13 +734,13 @@ func (d *DB) PruneTombstones(ctx context.Context) (int64, error) {
 	return pruned + removed, nil
 }
 
-// tombstoneBytes estimates what the forgotten log occupies, so UsedBytes can exclude it on SQLite.
+// tombstoneBytes estimates what the forgotten log occupies, so the embedded dialect's page
+// footprint can leave it out (pageFootprint).
 //
-// The exclusion is the point: SQLite's UsedBytes is page accounting over the whole database file,
-// so without this the log would count toward the capacity target, raise capacity pressure, and
-// make the store evict live memories to make room for the record of memories it already evicted.
-// The server drivers need no equivalent - usedBytesLiveRows counts the memories, events and link
-// rows explicitly, so the log is outside it already.
+// UsedBytes needs no equivalent: usedBytesLiveRows counts the memories, events and link rows
+// explicitly, so the log is outside it on every driver. It must stay outside - counting it would
+// raise capacity pressure and make the store evict live memories to make room for the record of
+// memories it already evicted.
 //
 // It is a count multiplied by a flat allowance rather than a sum of the stored lengths: see
 // dialect.tombstoneRowBytes. The same measurement is what AncillaryStorage reports as Bytes, so the

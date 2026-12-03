@@ -315,7 +315,8 @@ func (d *DB) SearchOutboxDepth(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// searchOutboxBytes estimates what the queue occupies, for UsedBytes to subtract on SQLite.
+// searchOutboxBytes estimates what the queue occupies, for the embedded dialect's page footprint to
+// leave out (pageFootprint).
 //
 // A count times an allowance rather than a measurement, for the reason the forgotten log's
 // equivalent gives: this runs inside the capacity check on every sleep cycle, and a scan there would

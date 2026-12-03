@@ -15,10 +15,10 @@ import (
 
 // What the capacity target cannot see, made visible.
 //
-// The forgotten log, the search outbox and the callback queue are excluded from UsedBytes for
-// reasons db/ancillary.go sets out, and the exclusion stays. What did not exist was any way to see
-// how large the excluded part had grown - and on the embedded deployment those three tables share
-// the store's own file, so a receiver that is down while a large cycle runs grows the disk while
+// The forgotten log, the search outbox, the callback queue and the change log are excluded from
+// UsedBytes for reasons db/ancillary.go sets out, and the exclusion stays. What did not exist was
+// any way to see how large the excluded part had grown - and on the embedded deployment those
+// tables share the store's own file, so a receiver that is down while a large cycle runs grows the disk while
 // capacity pressure stays exactly where it was. The one number an operator is told to watch reads
 // green while the resource it exists to protect is going.
 //

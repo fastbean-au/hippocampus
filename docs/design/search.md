@@ -58,8 +58,8 @@ no-op in place, logged at startup and surfaced as `FailedPrecondition`.
   therefore the one dialect that **does** hold a second, uncompressed copy of every indexed body,
   because a `FULLTEXT` index is an index on a column. (The other two hold an inverted index rather
   than the text, which is a privacy property more than a size one — for short bodies a `tsvector`
-  is about as large as the text it came from.) The index sits outside `UsedBytes` on the server
-  dialects and inside it on SQLite, whose page accounting cannot exclude a table in its own file. The contentless-ness of the other two is
+  is about as large as the text it came from.) The index is inside `UsedBytes` on every dialect,
+  charged per memory through `memoriesFootprint`. The contentless-ness of the other two is
   load-bearing twice over: storing the text again would give back much of what body compression
   exists to save, and the obvious alternative (an external-content table over `memories.body`) is
   impossible since that column can hold a gzip stream. Every write therefore feeds the index the

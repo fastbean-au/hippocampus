@@ -7339,12 +7339,11 @@ type GetConsolidationStatusResponse struct {
 	// console polls.
 	Ancillary *AncillaryStorage `protobuf:"bytes,8,opt,name=ancillary,proto3" json:"ancillary,omitempty"`
 	// footprint is the other direction: what the tables the capacity target DOES count really
-	// occupy on disk. used_bytes is a live-row estimate on the server drivers and must stay one -
+	// occupy on disk. used_bytes is a live-row estimate on every driver and must stay one -
 	// eviction driven by a file-size measure would chase a figure that never drops after a delete -
 	// so nothing compared the estimate against the disk, and on a high-churn store the two diverge
 	// by most of an order of magnitude. Eviction never acts on it; storage.indexRebuild.enabled
-	// rebuilds the indexes it shows bloated. Absent on the drivers that cannot answer cheaply, and
-	// until a cycle in THIS process has measured it.
+	// rebuilds the indexes it shows bloated. Absent until a cycle in THIS process has measured it.
 	Footprint     *StorageFootprint `protobuf:"bytes,9,opt,name=footprint,proto3" json:"footprint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7488,7 +7487,7 @@ type AncillaryTable struct {
 	// limit_bytes.
 	//
 	// 0 on the embedded driver, which has nothing to report: a page a prune frees returns to the
-	// freelist used_bytes already excludes, so bytes is the whole truth there. On MySQL it includes
+	// freelist and belongs to no table, so bytes is the whole truth there. On MySQL it includes
 	// the tablespace's free space (DATA_FREE), which is where InnoDB keeps what a prune emptied.
 	DiskBytes int64 `protobuf:"varint,5,opt,name=disk_bytes,json=diskBytes,proto3" json:"disk_bytes,omitempty"`
 	// oldest_at is the UnixNano of the oldest row, or 0 when the table is empty. It is what turns a
@@ -7887,8 +7886,8 @@ func (x *TableFootprint) GetIndexes() []*IndexFootprint {
 
 // StorageFootprint is what the tables INSIDE the byte capacity target really occupy on disk.
 //
-// used_bytes is a live-row estimate on the server drivers, deliberately: no file-size measure on
-// either server shrinks after a delete, so eviction driven by one would chase a figure that cannot
+// used_bytes is a live-row estimate on every driver, deliberately: no file-size measure on either
+// server shrinks after a delete, so eviction driven by one would chase a figure that cannot
 // drop, evicting every cycle without the reading ever moving. That decision is right and this does
 // not touch it. What was missing was any comparison between the estimate and the disk - and a live
 // instance reporting 153 MB against a 160 MB capacity target was holding an 892 MB database, of
@@ -7900,8 +7899,9 @@ func (x *TableFootprint) GetIndexes() []*IndexFootprint {
 // otherwise. This reports the figure that says when; docs/operations.md carries the runbook.
 //
 // measured is false where the driver has nothing to answer, which separates it from a store
-// occupying no disk. That is SQLite, whose page accounting already counts every index inside the
-// target. PostgreSQL answers per index and MySQL per table (see TableFootprint.indexes).
+// occupying no disk. Every driver answers today: PostgreSQL per index, MySQL per table (see
+// TableFootprint.indexes), and SQLite with one figure, its pages in use less the tables the target
+// excludes, and no tables.
 type StorageFootprint struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Measured   bool                   `protobuf:"varint,1,opt,name=measured,proto3" json:"measured,omitempty"`                       // false where the driver cannot answer; see above

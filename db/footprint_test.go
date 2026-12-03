@@ -46,7 +46,7 @@ func TestStorageFootprintAnswersOnlyWhereTheDialectCan(t *testing.T) {
 		t.Fatalf("StorageFootprint: %s", err)
 	}
 
-	answers := d.dialect().relationBytes != ""
+	answers := d.dialect().relationBytes != "" || d.dialect().pageFootprint
 
 	if footprint.Measured != answers {
 		t.Fatalf("Measured = %v on %s, want %v", footprint.Measured, d.dialect().name, answers)
@@ -62,6 +62,16 @@ func TestStorageFootprintAnswersOnlyWhereTheDialectCan(t *testing.T) {
 
 	if footprint.Bytes <= 0 {
 		t.Errorf("a store holding 50 memories reported %d bytes on disk", footprint.Bytes)
+	}
+
+	// The page reading is one figure for the counted tables together: SQLite keeps no catalogue to
+	// break it down by, and dbstat would read every page to (see pageFootprint).
+	if d.dialect().pageFootprint {
+		if len(footprint.Tables) != 0 {
+			t.Errorf("the page footprint reported %d tables, want none", len(footprint.Tables))
+		}
+
+		return
 	}
 
 	if footprint.IndexBytes() <= 0 {

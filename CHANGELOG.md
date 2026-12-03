@@ -63,6 +63,16 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+### Changed
+
+- **`capacityBytes` counts the same thing on every driver.** SQLite's `used_bytes` is now the
+  live-row estimate the server drivers already used, where it was the pages in use, so **an existing
+  SQLite store's reading drops once on upgrade** and the same `capacityBytes` holds more memories.
+  If you sized the target against the old figure, lower it to keep the store's size where it was.
+  The pages in use are still reported, as `GetConsolidationStatus.footprint` and
+  `hippocampus.disk_bytes`. What counts is now set out in one place: [What counts toward
+  `capacityBytes`](docs/consolidation.md#what-counts-toward-capacitybytes).
+
 ## [0.56.2] - 2026-12-04
 
 ### Fixed

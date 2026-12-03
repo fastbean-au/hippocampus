@@ -1222,13 +1222,12 @@ func (d *DB) DeleteCallbackQueue(ctx context.Context, before int64) (int64, erro
 // insert); this is the part that is still an allowance.
 const callbackRowOverheadBytes = 192
 
-// callbackQueueBytes estimates what the queue occupies, for UsedBytes to subtract on SQLite.
+// callbackQueueBytes estimates what the queue occupies, for the embedded dialect's page footprint
+// to leave out (pageFootprint).
 //
-// This exclusion is not tidiness, and it matters more here than for either of its predecessors. The
-// queue grows PRECISELY when deliveries are backing up - a receiver is down - and it can carry
-// memory bodies. Without the exclusion, SQLite's page accounting would count the record of
-// notifications that could not be sent as stored bytes, raise capacity pressure, and evict live
-// memories to make room for the news that memories were evicted.
+// The queue's exclusion from UsedBytes is not tidiness. The queue grows PRECISELY when deliveries
+// are backing up - a receiver is down - and it can carry memory bodies. Counted, it would raise
+// capacity pressure and evict live memories to make room for the news that memories were evicted.
 //
 // The payload is summed and everything else is charged a flat allowance, which is the one place the
 // three excluded tables differ. For the other two a count times an allowance IS the measurement -

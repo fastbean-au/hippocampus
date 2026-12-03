@@ -522,24 +522,16 @@ combination forgets nothing and is refused at startup.
 
 The byte-capacity target (`consolidation.capacityBytes`, with hysteresis floor
 `consolidation.capacityBytesFloor` — see [Capacity target](consolidation.md#capacity-target)) is
-compared against the store's **live logical size**, not the physical file size:
+compared against the store's **live logical size**, not the physical file size: an estimate summed
+from the live rows, with one definition on every driver. What it counts and what it leaves out is set
+out once, in [What counts toward `capacityBytes`](consolidation.md#what-counts-toward-capacitybytes).
 
-- **SQLite** — database pages excluding the freelist (the size the file would have after a full
-  vacuum).
-- **Postgres / MySQL** — an estimate summed from the live rows themselves: each row's payload
-  (`octet_length`) plus a per-row allowance for what the row costs beyond it — the row header, the
-  columns the payload sum does not measure, this row's entries in the primary key and the two
-  secondary indexes, and its share of the [content index](configuration.md#content-search) where the
-  store keeps one. The allowance is measured per dialect rather than assumed, and held to real
-  relation sizes by a test. This is deliberately _not_ a file-size measure: neither server returns
-  space to the filesystem after `DELETE` (they reuse it internally), so a file-size reading would
-  plateau at its high-water mark and make eviction chase a figure that can never drop.
-
-  **It is an estimate, and it is not the disk.** Measured against real relation sizes across bodies
-  from 64 bytes to four kilobytes, both index modes and compression both ways, it lands within about
-  10% — which is close enough to size a disk from with headroom, and not close enough to treat as a
-  quota. Before 0.45.0 it was not close at all: one 256-byte constant served all three drivers and
-  under-counted server-driver disk by three to five times.
+**It is an estimate, and it is not the disk.** Measured against real storage across bodies from 64
+bytes to four kilobytes, both index modes and compression both ways, it lands within about 10%. That
+is close enough to size a disk from with headroom, and not close enough to treat as a quota. Before
+0.45.0 the server drivers' figure was not close at all: one 256-byte constant served all three drivers
+and under-counted server-driver disk by three to five times. Before 0.57.0 SQLite measured its pages
+instead, so a SQLite store's figure drops once on that upgrade.
 
 Three consequences for sizing:
 
@@ -558,7 +550,8 @@ Three consequences for sizing:
 
 ### The capacity target bounds the memories, not the database
 
-The counted figure is the memories, the events and the link graph — and nothing else. Several
+The counted figure is the memories, the events, the link graph and the store's own content index —
+and nothing else ([the full list](consolidation.md#what-counts-toward-capacitybytes)). Several
 optional features keep their own tables in the same store, and those tables are **deliberately
 outside** the target: each grows precisely when something is going wrong, so counting it would raise
 capacity pressure and evict live memories to make room for the record of memories being evicted.
@@ -580,10 +573,9 @@ drivers](#index-bloat-on-the-server-drivers).
 
 The significance registry is the odd one out and is listed here for one reason: it is the only table
 that grew with the store's **history** rather than its contents, gaining a row per distinct
-significance value ever written and losing one only to a `Purge`. It is counted inside the target on
-the embedded driver (page accounting cannot exclude a table in the same file) and outside it on the
-server drivers (which count memory, event and link rows explicitly), so on neither was its growth
-something an operator could act on. The reap is what bounds it; see
+significance value ever written and losing one only to a `Purge`. It is outside the target on every
+driver, so its growth was never something capacity pressure could act on. The reap is what bounds
+it; see
 [the registry forgets too](api.md#the-registry-forgets-too), and
 `hippocampus.significance_levels` for its size.
 
@@ -642,8 +634,8 @@ bound the store; the callback queue is the exception, and its bytes are summed f
 at insert, a count there saying nothing about a row that may carry five hundred memory bodies.
 `disk_bytes` is what the engine says the relation is _really_ holding, including space it has not
 reclaimed — a catalogue lookup (`pg_total_relation_size`) on **PostgreSQL**, and `0` on
-**SQLite**, because there is nothing to report: a page a prune frees returns to the freelist
-`used_bytes` already excludes, so `bytes` is the whole truth there. On **MySQL** it is read from `information_schema.TABLES` with the session's `information_schema_stats_expiry` at 0. The
+**SQLite**, because there is nothing to report: a page a prune frees returns to the freelist and
+belongs to no table, so `bytes` is the whole truth there. On **MySQL** it is read from `information_schema.TABLES` with the session's `information_schema_stats_expiry` at 0. The
 default cache would answer with whatever the table was the last time anything looked, which is exactly
 wrong for a queue that started growing this morning. It includes the table's `DATA_FREE`, which is
 where InnoDB keeps the space a prune emptied (see [index bloat on the server
@@ -679,14 +671,11 @@ that has been switched off and still holds what it wrote: disabling any of the t
 writing _and_ the trimming, so those rows stay until `DeleteForgottenMemories` or
 `DeleteCallbackQueue` discards them.
 
-One thing runs the other way. On **SQLite** the [content search](configuration.md#content-search)
-index (`memories_fts`) lives in the same database file and page accounting counts it, so the same
-`capacityBytes` holds fewer memories and eviction starts sooner than it would with search unused.
-The index is contentless — an inverted index, not a second copy of the bodies — so the overhead is a
-fraction of the text, but it is real and it is inside the target. The server drivers keep the same
-index and the same table name, and since 0.45.0 their live-row estimate allows for it too — so
-enabling or disabling the store's own content index moves capacity pressure on every driver rather
-than on one. On **MySQL** that allowance is much the largest of the three, because a `FULLTEXT` index
+One thing runs the other way. The store's own [content search](configuration.md#content-search) index
+(`memories_fts`) is **inside** the target on every driver, so the same `capacityBytes` holds fewer
+memories and eviction starts sooner than it would with the index off. On **SQLite** the index is
+contentless — an inverted index, not a second copy of the bodies — so its share is a fraction of the
+text. On **MySQL** that allowance is much the largest of the three, because a `FULLTEXT` index
 is an index on a column and so holds an uncompressed copy of every indexed body: the store's estimate
 of a memory there is its body twice over plus a kilobyte, against roughly its body plus half again on
 the other two.
@@ -753,10 +742,10 @@ worst affected.
 
 #### What the service reports
 
-`used_bytes` is a live-row estimate on the server drivers and **that decision stands** — a file-size
+`used_bytes` is a live-row estimate on every driver and **that decision stands** — a file-size
 measure never shrinks after a delete on PostgreSQL, so eviction driven by one would chase a figure
 that cannot drop, evicting live memories every cycle while the reading never moves (see
-[`capacityBytes` is measured on stored logical bytes](#capacitybytes-is-measured-on-stored-logical-bytes)).
+[What counts toward `capacityBytes`](consolidation.md#what-counts-toward-capacitybytes)).
 The estimate is not wrong; it describes a _compacted_ store. What was missing was any comparison
 between it and the disk, so the service now reports one:
 
@@ -778,8 +767,10 @@ every page of the index, which is not a cost to pay once a cycle on the index th
 needs an extension a managed instance may not have. Bytes against entries says the same thing for
 free.
 
-**SQLite has nothing to report** — page accounting already counts every index inside the capacity
-target, so the same `capacityBytes` simply holds fewer memories.
+**SQLite reports one figure**, its pages in use less the excluded tables, with no per-table or
+per-index breakdown: it keeps no catalogue of sizes, and `dbstat` would read every page to produce
+one. A page a delete frees goes to the freelist, which the figure leaves out and SQLite reuses, so
+the gap there is the slack in partly filled pages and the few small tables the target does not count.
 
 **MySQL reports per table, and its gap has a different shape.** The reading comes from
 `information_schema.TABLES` (`DATA_LENGTH + INDEX_LENGTH + DATA_FREE`), which serves sizes from a
@@ -1745,12 +1736,12 @@ what makes the whole set safe to keep at full resolution.
 | `hippocampus.sleeps`                         | counter       | `success`                             | Sleep cycles run                                                                                                       |
 | `hippocampus.sleep.duration`                 | histogram (s) |                                       | How long a full cycle took                                                                                             |
 | `hippocampus.capacity_pressure`              | gauge         |                                       | The threshold multiplier the last cycle computed                                                                       |
-| `hippocampus.used_bytes`                     | gauge         |                                       | Bytes the store occupies (only with a byte capacity set)                                                               |
+| `hippocampus.used_bytes`                     | gauge         |                                       | What the byte capacity target counts, measured each cycle in every mode ([what counts](consolidation.md#what-counts-toward-capacitybytes)) |
 | `hippocampus.capacity_bytes`                 | gauge         |                                       | The configured target, so a query need not hard-code it                                                                |
 | `hippocampus.external_bytes`                 | gauge         |                                       | Payload the store points at elsewhere (only with an external capacity set)                                             |
 | `hippocampus.capacity_external_bytes`        | gauge         |                                       | The configured external target, alongside `external_bytes`                                                             |
 | `hippocampus.ancillary_bytes`                | gauge         | `component`                           | Estimated bytes in the tables _outside_ the capacity target — the forgotten log, the search outbox, the callback queue |
-| `hippocampus.disk_bytes`                     | gauge         |                                       | What the engine says the counted tables _really_ occupy — read against `used_bytes` (PostgreSQL, MySQL)                |
+| `hippocampus.disk_bytes`                     | gauge         |                                       | What the engine says the counted tables _really_ occupy — read against `used_bytes` (every driver; one figure on SQLite)                |
 | `hippocampus.index_bytes`                    | gauge         | `table`, `index`                      | Bytes one index really occupies (PostgreSQL only)                                                                      |
 | `hippocampus.index_entries`                  | gauge         | `table`, `index`                      | Entries that index holds — divide `index_bytes` by it (PostgreSQL only)                                                |
 | `hippocampus.index_rebuilds`                 | counter       | `table`, `outcome`                    | Online rebuilds of a bloated index, `rebuilt` or `failed` (under `storage.indexRebuild.enabled`, PostgreSQL only)      |

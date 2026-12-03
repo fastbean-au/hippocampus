@@ -154,10 +154,12 @@ type dialect struct {
 	// EXISTS natively, making the probe in addColumnIfMissing unnecessary there.
 	addColumnIfNotExists bool
 
-	// pageAccounting is set where UsedBytes measures the storage's own pages rather than estimating
-	// from the live rows. Only the embedded dialect can: no server's file-size measure ever shrinks
-	// after a delete, so eviction would chase a figure that cannot drop.
-	pageAccounting bool
+	// pageFootprint is set where StorageFootprint reads the store's pages in use rather than asking
+	// a catalogue per table: the embedded dialect, whose file has no catalogue of sizes but whose
+	// pages minus the freelist are exactly what it occupies. It is a REPORT, read against UsedBytes,
+	// and never what the capacity target is checked against - UsedBytes is the live-row estimate on
+	// every dialect (TODO-3 item 213).
+	pageFootprint bool
 
 	// compacts is set where Preserve does real work (an incremental vacuum and a WAL checkpoint).
 	// Both servers reclaim space on their own schedule and the call is a no-op there.
@@ -189,8 +191,7 @@ type dialect struct {
 
 	// instanceRegistry is set where the peer registry table is kept. Deliberately off for the
 	// embedded dialect: it is single-instance by construction, so the table would have exactly one
-	// row, and its page-based UsedBytes would let the record of the deployment raise capacity
-	// pressure and evict live memories to make room for itself.
+	// row and nothing to tell anyone.
 	instanceRegistry bool
 
 	// countsChangedRows is set for a dialect whose UPDATE reports rows CHANGED rather than rows
@@ -361,13 +362,13 @@ var dialects = map[driver]*dialect{
 		upsertExcluded:       "excluded",
 		indexIfNotExists:     true,
 		addColumnIfNotExists: false,
-		pageAccounting:       true,
+		pageFootprint:        true,
 		compacts:             true,
 		walFile:              true,
 		contentSearch:        true,
 		contentIndexCascades: false,
-		// Page accounting makes UsedBytes exact here, so these figures serve only the eviction and
-		// preview estimates. The floor decomposes as 78 B of row, 107 B of listing index, 50 B of
+		// These are what UsedBytes counts here as on the servers, and what the eviction and preview
+		// estimates subtract. The floor decomposes as 78 B of row, 107 B of listing index, 50 B of
 		// primary key autoindex and 27 B of covering index; the FTS5 index is CONTENTLESS, which is
 		// why its proportional term is the smallest of the three dialects by some way - it holds an
 		// inverted index and not a second copy of the body.
@@ -418,7 +419,7 @@ var dialects = map[driver]*dialect{
 		upsertExcluded:       "excluded",
 		indexIfNotExists:     true,
 		addColumnIfNotExists: true,
-		pageAccounting:       false,
+		pageFootprint:        false,
 		compacts:             false,
 		walFile:              false,
 		contentSearch:        true,
@@ -498,7 +499,7 @@ var dialects = map[driver]*dialect{
 		upsertExcluded:       "",
 		indexIfNotExists:     false,
 		addColumnIfNotExists: false,
-		pageAccounting:       false,
+		pageFootprint:        false,
 		compacts:             false,
 		walFile:              false,
 		contentSearch:        true,

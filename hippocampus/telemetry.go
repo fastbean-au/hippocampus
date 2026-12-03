@@ -142,7 +142,7 @@ func newTelemetry() *telemetry {
 		sleeps:           newInt64Counter(meter, "hippocampus.sleeps", "Number of sleep cycles run."),
 		sleepDuration:    newFloat64Histogram(meter, "hippocampus.sleep.duration", "s", "Duration of a full sleep cycle in seconds.", observability.CycleBuckets()),
 		capacityPressure: newFloat64Gauge(meter, "hippocampus.capacity_pressure", "Deletion-threshold multiplier derived from store utilisation, recalculated each sleep cycle."),
-		usedBytes:        newInt64Gauge(meter, "hippocampus.used_bytes", "Bytes the store occupies excluding free pages, measured each sleep cycle when a capacity target is set."),
+		usedBytes:        newInt64Gauge(meter, "hippocampus.used_bytes", "What the byte capacity target counts: the live-row estimate of the memories, events, links and content index, measured each sleep cycle in every forgetting mode. See docs/consolidation.md, \"What counts toward capacityBytes\"."),
 
 		scheduledExportLastSuccess: newInt64Gauge(meter, "hippocampus.export.scheduled.last_success", "Unix seconds of the last scheduled export that completed, published only while scheduled exports are configured."),
 		scheduledExportInterval:    newInt64Gauge(meter, "hippocampus.export.scheduled.interval", "The configured interval between scheduled exports, in seconds, so an alert can judge staleness without hard-coding it."),

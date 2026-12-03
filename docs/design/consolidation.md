@@ -158,10 +158,11 @@ from viper once in `New()`. `sleep.go` holds the core consolidation logic:
   makes the small-store case visible: bloat tracks churn rather than row count, and a store of
   1,011 memories was measured carrying a listing index at 3,581 bytes an entry. (4) The **estimate
   travels with the measurement** — the cycle's own cached `UsedBytes`, never a second scan — since
-  `used_bytes` is published only under a byte capacity target and the **ratio** is the finding.
+  the **ratio** is the finding and two gauges are two readings a client would have to pair.
   (5) A driver that cannot answer publishes **nothing**, not a `measured:false` block: a zeroed
-  footprint reads as a store occupying no disk, and that is the ordinary state on SQLite, which has
-  nothing to report, its page accounting already counting every index inside the target. MySQL
+  footprint reads as a store occupying no disk. Every driver answers today. SQLite answers with one
+  figure, its pages in use less the excluded tables, since TODO-3 item 213 made `UsedBytes` the
+  live-row estimate there too (`dbstat` would break it down, at the cost of reading every page). MySQL
   answers **per table only** (per-index sizes need a grant an application user lacks), and only
   because `dialect.catalogueSession` pins one connection per measurement with
   `information_schema_stats_expiry = 0` and resets it after. Left at the default, that cache answers

@@ -40,11 +40,10 @@ import (
 // positions. That is a privacy property and not much of a size one: for short bodies a tsvector is
 // about as large as the text it came from, so all three want disk budgeted for them.
 //
-// None of the three counts towards UsedBytes: the index is derived, and letting the record of what
-// is searchable raise capacity pressure would evict live memories to make room for it (the lesson
-// the forgotten log and the delete outbox both record). On the embedded dialect that is not quite
-// true - its page accounting cannot exclude a table in its own file - and docs/operations.md says
-// so, since it is the one dialect where the index is inside the capacity target.
+// All three count towards UsedBytes, as each memory's share of the index (memoriesFootprint, gated
+// on contentIndexed): the index is disk the store spends on every memory it holds, and charging it
+// per memory keeps the same definition on every dialect. See docs/consolidation.md, "What counts
+// toward capacityBytes".
 
 // contentSearchBodyIndex is the name of the index over the indexed text on the dialects whose
 // content index is an ordinary table. The embedded dialect needs no such name: its virtual table IS

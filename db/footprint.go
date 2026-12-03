@@ -122,9 +122,9 @@ func (t TableFootprint) HeapBytes() int64 {
 //
 // Measured separates the two zeroes, on AncillaryTable.Enabled's reasoning: a dialect that cannot
 // answer cheaply reports nothing, and a nothing that rendered as 0 bytes would read as a store
-// occupying no disk. The two server dialects answer - PostgreSQL per index, MySQL per table, for the
-// reason dialect.indexFootprint gives - and on the embedded one there is nothing to answer, since
-// page accounting already counts every index inside the target.
+// occupying no disk. Every dialect answers today - PostgreSQL per index, MySQL per table, for the
+// reason dialect.indexFootprint gives, and SQLite for the counted tables together, with no Tables
+// (see pageFootprint).
 //
 // The tables are exactly the ones usedBytesLiveRows counts, plus the content index where the store
 // carries one, because the comparison is only meaningful against the same set: this figure is read
@@ -190,6 +190,11 @@ func (d *DB) countedTables() []string {
 // from "not applicable" by inspecting the error would be doing dialect reasoning outside this file.
 func (d *DB) StorageFootprint(ctx context.Context) (StorageFootprint, error) {
 	log.Trace("func() db.StorageFootprint")
+
+	if d.dialect().pageFootprint {
+
+		return d.pageFootprint(ctx)
+	}
 
 	if d.dialect().relationBytes == "" {
 
@@ -309,4 +314,49 @@ func (d *DB) indexFootprints(ctx context.Context, sizes *catalogue, table string
 	}
 
 	return out, nil
+}
+
+// pageFootprint is the embedded dialect's reading: the pages in use, less what the four tables the
+// target excludes are estimated to hold. Until TODO-3 item 213 this was UsedBytes on SQLite; it is
+// now the report read against it, as the catalogue readings are on the servers.
+//
+// One figure rather than one per table. SQLite keeps no catalogue of sizes, and dbstat, which would
+// break the file down, reads every page to do it - once per sleep cycle, on the path a catalogue
+// lookup was chosen to keep cheap. Three PRAGMAs and the ancillary counts are what this costs.
+//
+// It is not quite the counted tables alone: the significance registry, the schema ledger and the
+// key ledger are in the file too, and are not subtracted. They are a few pages on any store, and the
+// reading is a report, so a few pages of honest over-statement are the right side to err on. Free
+// pages are excluded, because a page a delete frees belongs to no table.
+func (d *DB) pageFootprint(ctx context.Context) (StorageFootprint, error) {
+	ctx, cancel := d.opContext(ctx)
+	defer cancel()
+
+	var pageCount, freelistCount, pageSize int64
+
+	if err := d.queryRow(ctx, `PRAGMA page_count`).Scan(&pageCount); err != nil {
+		log.Errorf("failed to read page_count: %s", err.Error())
+
+		return StorageFootprint{}, fmt.Errorf("reading the page count: %w", err)
+	}
+
+	if err := d.queryRow(ctx, `PRAGMA freelist_count`).Scan(&freelistCount); err != nil {
+		log.Errorf("failed to read freelist_count: %s", err.Error())
+
+		return StorageFootprint{}, fmt.Errorf("reading the freelist count: %w", err)
+	}
+
+	if err := d.queryRow(ctx, `PRAGMA page_size`).Scan(&pageSize); err != nil {
+		log.Errorf("failed to read page_size: %s", err.Error())
+
+		return StorageFootprint{}, fmt.Errorf("reading the page size: %w", err)
+	}
+
+	bytes := (pageCount-freelistCount)*pageSize -
+		d.tombstoneBytes(ctx) -
+		d.searchOutboxBytes(ctx) -
+		d.callbackQueueBytes(ctx) -
+		d.changeLogBytes(ctx)
+
+	return StorageFootprint{Measured: true, Bytes: max(bytes, 0)}, nil
 }

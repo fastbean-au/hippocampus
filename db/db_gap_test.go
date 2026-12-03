@@ -87,7 +87,7 @@ func TestAddColumnIfMissing_RowsIterationError(t *testing.T) {
 	expectationsMet(t, mock)
 }
 
-// --- UsedBytes: the non-SQLite delegation, and the SQLite pragma-read error branches. ---
+// --- UsedBytes: the live-row delegation, and the SQLite page footprint's pragma-read errors. ---
 
 func TestUsedBytes_DelegatesToLiveRowsOnServerDrivers(t *testing.T) {
 	d, mock := newMockDB(t, driverPostgres)
@@ -109,27 +109,27 @@ func TestUsedBytes_DelegatesToLiveRowsOnServerDrivers(t *testing.T) {
 	expectationsMet(t, mock)
 }
 
-func TestUsedBytes_FreelistCountError(t *testing.T) {
+func TestPageFootprint_FreelistCountError(t *testing.T) {
 	d, mock := newMockDB(t, driverSQLite)
 
 	mock.ExpectQuery(`PRAGMA page_count`).WillReturnRows(sqlmock.NewRows([]string{"page_count"}).AddRow(int64(10)))
 	mock.ExpectQuery(`PRAGMA freelist_count`).WillReturnError(errors.New("boom"))
 
-	if _, err := d.UsedBytes(context.Background()); err == nil {
+	if _, err := d.StorageFootprint(context.Background()); err == nil {
 		t.Fatal("expected an error")
 	}
 
 	expectationsMet(t, mock)
 }
 
-func TestUsedBytes_PageSizeError(t *testing.T) {
+func TestPageFootprint_PageSizeError(t *testing.T) {
 	d, mock := newMockDB(t, driverSQLite)
 
 	mock.ExpectQuery(`PRAGMA page_count`).WillReturnRows(sqlmock.NewRows([]string{"page_count"}).AddRow(int64(10)))
 	mock.ExpectQuery(`PRAGMA freelist_count`).WillReturnRows(sqlmock.NewRows([]string{"freelist_count"}).AddRow(int64(2)))
 	mock.ExpectQuery(`PRAGMA page_size`).WillReturnError(errors.New("boom"))
 
-	if _, err := d.UsedBytes(context.Background()); err == nil {
+	if _, err := d.StorageFootprint(context.Background()); err == nil {
 		t.Fatal("expected an error")
 	}
 

@@ -95,9 +95,11 @@ The long form of every command, with its design notes, is [docs/design/tooling.m
 
 Each of these has failed before or would fail silently. The test named beside it is what catches it.
 
-- **`UsedBytes` stays a live-row estimate on the server drivers**, the exact complement of
+- **`UsedBytes` stays a live-row estimate on every driver**, the exact complement of
   `EvictMemories`' freed-bytes estimate. A file-size measure never drops after a delete, so eviction
-  would chase it forever. `TestUsedBytesLiveRows`, `TestRowOverheadMatchesRealStorage`.
+  would chase it forever. `TestUsedBytesIsTheLiveRowEstimateOnEveryDialect`,
+  `TestRowOverheadMatchesRealStorage`. What it counts is documented once, in
+  `docs/consolidation.md`: `TestCapacityDocsMatchTheCountedTables`.
 - **Metadata bytes are counted the same way at four sites**: `EvictMemories`, `usedBytesLiveRows`,
   `PreviewConsolidation` and `RetainedStats`. `TestMetadataCountsTowardEvictionBytes` covers the
   first pair; the other two are held by review.
@@ -113,7 +115,7 @@ Each of these has failed before or would fail silently. The test named beside it
   gates this - `db/bench_test.go` shows it. Never call a DB method from inside a scan callback on
   SQLite: the pool has one connection and it deadlocks.
 - **Tables the capacity target excludes stay excluded** (forgotten log, search outbox, callback
-  queue). `TestAncillaryStorageReportsWhatUsedBytesExcludes`,
+  queue, change log). `TestAncillaryStorageReportsWhatUsedBytesExcludes`,
   `TestCallbackQueueIsExcludedFromUsedBytes`.
 - **The preview agrees with a real cycle.** `TestPreviewMatchesASleepCycle`.
 - **The `/hippocampus.v1.Hippocampus/` prefix** has hand-written copies in `auth/grpc.go`,

@@ -478,7 +478,8 @@ func (d *DB) changeLogProbe() ancillaryProbe {
 	}
 }
 
-// changeLogBytes is what UsedBytes subtracts for the change log on SQLite. See tombstoneBytes.
+// changeLogBytes is what the embedded dialect's page footprint leaves out for the change log. See
+// tombstoneBytes.
 func (d *DB) changeLogBytes(ctx context.Context) int64 {
 	return d.excludedBytes(ctx, d.changeLogProbe())
 }

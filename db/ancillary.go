@@ -12,22 +12,24 @@ import (
 
 // The store spends bytes its capacity target cannot see.
 //
-// Three tables are excluded from UsedBytes deliberately and correctly - the forgotten log, the
-// search outbox and the callback queue (see tombstoneBytes, searchOutboxBytes and
-// callbackQueueBytes for why each one has to be). The exclusion is right and is not in question
-// here. What is in question is that it is TOTAL: nothing above the storage layer could ask how
+// Four tables are excluded from UsedBytes deliberately and correctly - the forgotten log, the
+// search outbox, the callback queue and the change log (see tombstoneBytes, searchOutboxBytes,
+// callbackQueueBytes and changeLogBytes for why each one has to be). The exclusion is right and is
+// not in question here. What is in question is that it is TOTAL: nothing above the storage layer could ask how
 // large the excluded part had grown, so on the embedded deployment - where the queues and the store
 // are the same file - a receiver that was down while a large cycle ran grew that file, capacity
 // pressure stayed flat, and the one number an operator is told to watch went on reporting headroom
 // right up to a full disk.
 //
-// So the same figure the exclusion subtracts is also reported. That it is the SAME figure is the
-// point of this file: tombstoneBytes, searchOutboxBytes and callbackQueueBytes now delegate here,
-// so what the console shows and what the controller ignores cannot become two different numbers.
+// UsedBytes has excluded all four by construction on every driver since TODO-3 item 213: it sums
+// only the tables it counts. The same figure is still subtracted from the embedded dialect's page
+// reading (pageFootprint), so what that report shows for the counted tables and what this one shows
+// for the excluded ones add up to the pages in use. tombstoneBytes, searchOutboxBytes,
+// callbackQueueBytes and changeLogBytes delegate here for that.
 //
-// The error policy differs between the two callers, and that asymmetry is deliberate. UsedBytes
-// swallows a failed measurement and subtracts nothing, which over-counts the store and so errs
-// toward evicting slightly harder - the safe direction there. A report cannot do the same: zero
+// The error policy differs between the two callers, and that asymmetry is deliberate. The page
+// reading swallows a failed measurement and subtracts nothing, which over-states the counted tables
+// by a little - the honest side for a report read against an estimate. A report cannot do the same: zero
 // bytes reads as "nothing is accumulating", which is precisely the false reassurance this exists to
 // end. AncillaryStorage therefore returns the error.
 
@@ -264,9 +266,9 @@ func (a AncillaryStorage) TotalBytes() int64 {
 // measuring per request: on the server dialects a count of the callback queue is a scan of up to
 // callbacks.maxRows rows, and this is a figure a console polls.
 //
-// It is measured on every dialect, not only where UsedBytes is page accounting. The server drivers
-// exclude all three by construction - usedBytesLiveRows counts memory, event and link rows
-// explicitly - so the spend is exactly as invisible there, and only the reason differs.
+// It is measured on every dialect. UsedBytes excludes all four by construction - usedBytesLiveRows
+// counts memory, event and link rows explicitly - so the spend is invisible to capacity pressure
+// everywhere.
 func (d *DB) AncillaryStorage(ctx context.Context, bounds AncillaryBounds) (AncillaryStorage, error) {
 	log.Trace("func() db.AncillaryStorage")
 
@@ -561,20 +563,15 @@ func (c *catalogue) count(ctx context.Context, query string, table string) (int6
 	return bytes, nil
 }
 
-// excludedBytes is UsedBytes' half of the same measurement: the bytes to subtract for one table,
-// counting a failed measurement as stored bytes.
+// excludedBytes is the page footprint's half of the same measurement: the bytes to subtract from
+// the embedded dialect's pages in use for one table, counting a failed measurement as stored bytes.
 //
-// It subtracts the STRUCTURAL figure, never the footprint. Only the embedded dialect ever calls it -
-// the server drivers count live memory, event and link rows explicitly and so exclude all three
-// already - and on that dialect the two are the same number, so the choice costs nothing today and
-// states which one a fourth dialect would want: this figure is taken off a page count in order to
-// regulate eviction, and everything dialect.tombstoneRowBytes says about regulating on a reading
-// that does not drop applies here.
+// It subtracts the STRUCTURAL figure, never the footprint. Only the embedded dialect calls it, and
+// there the two are the same number, so the choice costs nothing today.
 //
 // That is the opposite of what AncillaryStorage does with the same failure, and it is the right
-// answer in each place. Here the figure is subtracted from a page count in order to keep the record
-// of what was deleted from evicting live memories, so a measurement that cannot be taken leaves the
-// store looking slightly larger than it is - which costs a little extra forgetting and nothing else.
+// answer in each place. Here a measurement that cannot be taken leaves the counted tables reading
+// slightly larger than they are in a report nothing regulates on.
 func (d *DB) excludedBytes(ctx context.Context, probe ancillaryProbe) int64 {
 	// The bounds are not read on this path - only Bytes is - so the zero value is passed rather than
 	// threading a set of caps through UsedBytes to be discarded.

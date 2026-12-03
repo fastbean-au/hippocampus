@@ -1839,14 +1839,9 @@ automatic failover; startup refuses it on SQLite, which has no shared lock, and 
 `consolidation.enabled: true`.
 
 Both capacity axes (`consolidation.capacityMemories` and `consolidation.capacityBytes`) work
-with every driver, but the byte measure differs. SQLite reads the database's pages excluding
-the freelist; the server drivers estimate the live rows directly (payload bytes plus the same
-fixed per-row allowance eviction uses when estimating freed bytes), because no server file-size
-measure ever shrinks after deletes — Postgres's autovacuum and InnoDB's purge make freed space
-internally reusable without returning it to the filesystem, so a `pg_database_size()`-style
-reading would sit at its high-water mark and keep eviction firing against a figure that cannot
-drop. The estimate costs one scan of the two tables per sleep cycle, and only when a byte
-capacity is configured. `consolidation.walTriggerBytes` remains SQLite-only (it measures the
+with every driver, and the byte measure is the same on all of them: an estimate from the live rows,
+set out in [What counts toward `capacityBytes`](consolidation.md#what-counts-toward-capacitybytes).
+It costs one scan of the two tables per sleep cycle. `consolidation.walTriggerBytes` remains SQLite-only (it measures the
 on-disk WAL file, which has no server-driver counterpart) and is rejected at startup. There is
 also no `Preserve` compaction step on the server drivers — their background reclamation already
 handles dead rows continuously.
@@ -1872,11 +1867,10 @@ Both backends are strictly **secondary**: the primary store remains the system o
 are always re-read from it, and binary memories (`is_binary`) are never indexed by either. The index
 is created and, on an existing store, populated at startup — upgrading needs no manual step.
 
-On the server drivers it sits outside the [capacity target](consolidation.md#capacity-target), like the
-forgotten log: it is derived data, and letting the record of what is searchable raise capacity
-pressure would evict live memories to make room for it. On `sqlite` it cannot — page accounting
-cannot exclude a table in the same file — so the index is inside `capacityBytes` there, and search
-makes the same target hold fewer memories. Either way it is disk to size for.
+The store index is **inside** the capacity target on every driver: each memory is charged its share
+of it, so the same `capacityBytes` holds fewer memories with the index on than off. See
+[What counts toward `capacityBytes`](consolidation.md#what-counts-toward-capacitybytes). OpenSearch
+holds its index in the cluster, outside this store's target and its disk.
 
 #### Turning the store index off
 

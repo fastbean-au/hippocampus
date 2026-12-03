@@ -170,8 +170,8 @@ func TestEvictMemories_NoOpWhenNothingToFree(t *testing.T) {
 	}
 }
 
-// TestUsedBytes verifies that the used-bytes measure is positive for a populated store and does
-// not count pages freed by deletion.
+// TestUsedBytes verifies that the used-bytes measure grows with a stored body and falls when it is
+// deleted.
 func TestUsedBytes(t *testing.T) {
 	db := newTestDB(t)
 
@@ -180,12 +180,10 @@ func TestUsedBytes(t *testing.T) {
 		t.Fatalf("UsedBytes: %s", err)
 	}
 
-	// An empty store's floor differs by design, not by accident: SQLite measures allocated pages, so
-	// a schema alone is already positive, while the server drivers estimate from the live rows and so
-	// report exactly nothing. Both are the documented behaviour (see UsedBytes); only the SQLite arm
-	// has a floor to assert.
-	if testDialect(t) == driverSQLite && before <= 0 {
-		t.Fatalf("expected positive used bytes for an initialised store, got %d", before)
+	// One definition on every driver: an empty store holds no rows and so counts nothing, a bare
+	// schema included (TODO-3 item 213).
+	if before != 0 {
+		t.Fatalf("expected 0 used bytes for an empty store, got %d", before)
 	}
 
 	// A memory with a body spanning multiple pages must grow the measure.
@@ -203,7 +201,8 @@ func TestUsedBytes(t *testing.T) {
 		t.Errorf("expected used bytes to grow after storing a 64 KiB body, got %d -> %d", before, grown)
 	}
 
-	// Deleting the memory returns its pages to the freelist, which the measure must exclude.
+	// Deleting the memory takes its row out of the estimate at once, whatever the engine does with
+	// the space.
 	if err := db.DeleteMemory(context.Background(), "big"); err != nil {
 		t.Fatalf("DeleteMemory: %s", err)
 	}
@@ -213,8 +212,8 @@ func TestUsedBytes(t *testing.T) {
 		t.Fatalf("UsedBytes: %s", err)
 	}
 
-	if shrunk >= grown {
-		t.Errorf("expected used bytes to shrink after deletion, got %d -> %d", grown, shrunk)
+	if shrunk != before {
+		t.Errorf("expected used bytes to return to %d after deletion, got %d -> %d", before, grown, shrunk)
 	}
 }
 
