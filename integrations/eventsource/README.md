@@ -123,7 +123,10 @@ Run `--help` on any command for the full flag list, or `--version` to print the 
   if you need durable replay.
 - **MQTT** uses manual acknowledgement with `AutoAckDisabled`: the PUBACK is sent only after the
   store succeeds, so with `--qos 1` (or 2) and a persistent session (`--clean-session=false`, the
-  default, plus a stable `--client-id`) an unstored message is redelivered on reconnect.
+  default, plus a stable `--client-id`) an unstored message is redelivered on reconnect. A packet
+  over `--max-packet-bytes` (1 MiB by default) is refused unread and drops the connection; at QoS 1
+  or 2 it then stalls the session — see
+  [Oversized MQTT packets](../../docs/eventsource.md#oversized-mqtt-packets).
 - **RabbitMQ** acks on success and nacks (with requeue by default; `--requeue-on-error=false` to
   dead-letter instead) on failure. `--prefetch` bounds in-flight deliveries; keep it at 1 for
   strict ordering. Scale by running multiple bridges on the same queue.

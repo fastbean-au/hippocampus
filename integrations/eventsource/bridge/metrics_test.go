@@ -355,3 +355,27 @@ func TestReopenedMemoryIsNotCountedAsFailed(t *testing.T) {
 		})
 	}
 }
+
+// TestRecordOversizedCountsAMessageOutcome: a message the adapter's broker client refused for its
+// size is a message outcome of its own, under the adapter's broker label, so a stalled MQTT session
+// shows up on the same counter as everything else the bridge did.
+func TestRecordOversizedCountsAMessageOutcome(t *testing.T) {
+	s := NewStore(&fakeStorer{}, NewDefaultTransformer(TransformConfig{}), 0, "mqtt")
+
+	collected := collectMetrics(t, func() {
+		s.RecordOversized(context.Background())
+	})
+
+	got, found := counterValue(t, collected, "hippocampus.bridge.messages", map[string]string{
+		"broker":  "mqtt",
+		"outcome": OutcomeOversized,
+	})
+
+	if !found {
+		t.Fatal("hippocampus.bridge.messages was not recorded")
+	}
+
+	if got != 1 {
+		t.Errorf("expected one oversized message, got %d", got)
+	}
+}

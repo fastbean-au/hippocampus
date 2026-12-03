@@ -63,6 +63,15 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+### Security
+
+- **The MQTT bridge caps the packet size it reads.** paho read every packet whole, up to the 256 MiB
+  MQTT allows, before the bridge saw it, so a broker or any publisher on a subscribed topic chose
+  what the bridge allocated. `--max-packet-bytes` (1 MiB by default, 0 for the old behaviour) refuses
+  a bigger one unread. At QoS 1 or 2 such a message then stalls the session until the cap or the
+  broker's own limit changes; it is logged and counted as `outcome="oversized"`. See [Oversized MQTT
+  packets](docs/eventsource.md#oversized-mqtt-packets).
+
 ## [0.56.0] - 2026-12-03
 
 ### Added

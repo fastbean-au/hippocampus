@@ -51,6 +51,12 @@ const (
 	OutcomeOrphaned = "orphaned"
 )
 
+// OutcomeOversized is a message outcome the adapter reports rather than the Store: a message the
+// broker client refused to read because its packet was over the adapter's size cap (MQTT's
+// --max-packet-bytes). It is its own value because it is neither a store failure nor a filter - the
+// message never reached the bridge, and at QoS >= 1 it will keep coming back until the cap moves.
+const OutcomeOversized = "oversized"
+
 // Recall and event outcomes, kept in their own block because they are a DIFFERENT closed enum from
 // the message outcomes above and confusing the two would make a dashboard silently wrong.
 //
@@ -81,7 +87,7 @@ func newTelemetry() *telemetry {
 
 	return &telemetry{
 		messages: newInt64Counter(meter, "hippocampus.bridge.messages",
-			"Broker messages handled, by broker and outcome (stored/exists/rejected/filtered/failed). "+
+			"Broker messages handled, by broker and outcome (stored/exists/rejected/filtered/failed/oversized). "+
 				"A stream that is nearly all 'exists' is a bridge repeating itself rather than keeping up."),
 		memories: newInt64Counter(meter, "hippocampus.bridge.memories",
 			"Memories written to the service, by broker and outcome (stored/exists/rejected/orphaned). "+

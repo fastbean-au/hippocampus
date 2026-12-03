@@ -134,14 +134,15 @@ Each command's own flags. The required ones are marked.
 
 **MQTT** (`cmd/mqtt`)
 
-| Flag                                 | Default                   | Effect                                                              |
-| ------------------------------------ | ------------------------- | ------------------------------------------------------------------- |
-| `--broker`                           | `tcp://localhost:1883`    | broker URL (`tcp://`, `ssl://`, `ws://`)                            |
-| `--topic`, `-t`                      | — (required)              | topic filter; `+` and `#` wildcards allowed                         |
-| `--qos`                              | `1`                       | subscription QoS (0, 1 or 2); 1 makes the manual ack meaningful     |
-| `--client-id`                        | `hippocampus-mqtt-bridge` | client id; a stable one plus a persistent session gives redelivery  |
-| `--clean-session`                    | off                       | start a fresh session on each connect, dropping queued redelivery   |
-| `--mqtt-username`, `--mqtt-password` | —                         | broker credentials                                                  |
+| Flag                                 | Default                   | Effect                                                                |
+| ------------------------------------ | ------------------------- | --------------------------------------------------------------------- |
+| `--broker`                           | `tcp://localhost:1883`    | broker URL (`tcp://`, `ssl://`, `ws://`)                              |
+| `--topic`, `-t`                      | — (required)              | topic filter; `+` and `#` wildcards allowed                           |
+| `--qos`                              | `1`                       | subscription QoS (0, 1 or 2); 1 makes the manual ack meaningful       |
+| `--client-id`                        | `hippocampus-mqtt-bridge` | client id; a stable one plus a persistent session gives redelivery    |
+| `--clean-session`                    | off                       | start a fresh session on each connect, dropping queued redelivery     |
+| `--mqtt-username`, `--mqtt-password` | —                         | broker credentials                                                    |
+| `--max-packet-bytes`                 | `1048576` (1 MiB)         | largest packet the client reads; see [below](#oversized-mqtt-packets) |
 
 **RabbitMQ** (`cmd/rabbitmq`)
 
@@ -695,6 +696,8 @@ store local and gitignored.
 - **MQTT** uses manual acknowledgement (`AutoAckDisabled`): the PUBACK is sent only after the store
   succeeds, so with `--qos 1` (or `2`) and a persistent session (`--clean-session=false`, the
   default, plus a stable `--client-id`) an unstored message is redelivered on reconnect.
+  A message over `--max-packet-bytes` is the exception: see
+  [Oversized MQTT packets](#oversized-mqtt-packets).
 - **RabbitMQ** acks on success and nacks on failure — with requeue by default, or
   `--requeue-on-error=false` to dead-letter instead of risking a hot redelivery loop on a poison
   message. `--prefetch` bounds in-flight deliveries; keep it at 1 for strict ordering. Scale by
@@ -709,6 +712,35 @@ store local and gitignored.
   the bounded cursor lookback. It does **not** scale by running several instances: they would each
   consume the whole subscription and duplicate every write (harmless, since the id is the URI, but
   pointless). Split by `--dids` or `--collections` instead.
+
+### Oversized MQTT packets
+
+paho reads an MQTT packet whole before the bridge sees it, and the protocol allows one of up to
+256 MiB, so without a cap a broker — or anyone allowed to publish on a subscribed topic — decides
+how much memory the bridge allocates per message. `--max-packet-bytes` (1 MiB by default; 0 removes
+the cap) bounds it. `--max-body-bytes` cannot stand in for it: that truncates the payload after the
+packet has already been read.
+
+A packet over the cap is refused from its header, never read, and **the connection is dropped**,
+since MQTT has no way to skip one packet on a stream. What happens next depends on the QoS:
+
+- **QoS 0**: the message is lost, and the bridge reconnects and carries on.
+- **QoS 1 or 2 with a persistent session** (the default): the message was never acked, so the
+  broker redelivers it on every reconnect and the connection drops again each time. The bridge does
+  not spin — paho backs off between back-to-back losses, doubling up to 10 minutes — but **nothing
+  behind that message on the session is delivered** until it is dealt with. Each refusal is logged
+  at Error with `max_packet_bytes`, and counted as `outcome="oversized"` on
+  `hippocampus.bridge.messages`.
+
+To clear a stall, raise `--max-packet-bytes` above the message, or restart once with
+`--clean-session` (which discards everything queued for the session, not just that message). To
+prevent one, have the broker refuse oversized messages from publishers so they never reach a
+subscriber: Mosquitto's `max_packet_size` (or the older `message_size_limit`), or EMQX's
+`mqtt.max_packet_size`. Set it at or below the bridge's cap.
+
+The other brokers bound this differently. NATS enforces `max_payload` on the server (1 MiB by
+default) before a message is accepted from a publisher. Kafka's fetch size is `--max-bytes`.
+RabbitMQ enforces `max_message_size` on the server (16 MiB by default in 4.x).
 
 ## Observability
 
@@ -765,17 +797,17 @@ problem, and visible as a restart — while a mid-run disconnect is the adapter'
 nothing else would notice is the Hippocampus end going away, because a bridge with no traffic and a
 bridge that cannot write look identical from outside. That is the gap the probe closes.
 
-| Metric                                 | Type          | Attributes                                                   |
-| -------------------------------------- | ------------- | ------------------------------------------------------------ |
-| `hippocampus.bridge.messages`          | counter       | `broker`, `outcome` (stored/exists/rejected/filtered/failed) |
-| `hippocampus.bridge.memories`          | counter       | `broker`, `outcome` (stored/exists/rejected/orphaned)        |
-| `hippocampus.bridge.message.duration`  | histogram (s) | `broker`, `outcome`                                          |
-| `hippocampus.bridge.body_bytes`        | histogram     | `broker`                                                     |
-| `hippocampus.bridge.recalls`           | counter       | `broker`, `outcome` (reinforced/missing/failed)              |
-| `hippocampus.bridge.events`            | counter       | `broker`, `outcome` (created/exists/rejected/failed)         |
-| `hippocampus.bridge.recall.batch_size` | histogram     | `broker`                                                     |
-| `hippocampus.client.rpc.requests`      | counter       | `endpoint`, `rpc`, `code`, `outcome`                         |
-| `hippocampus.client.rpc.duration`      | histogram (s) | as above                                                     |
+| Metric                                 | Type          | Attributes                                                             |
+| -------------------------------------- | ------------- | ---------------------------------------------------------------------- |
+| `hippocampus.bridge.messages`          | counter       | `broker`, `outcome` (stored/exists/rejected/filtered/failed/oversized) |
+| `hippocampus.bridge.memories`          | counter       | `broker`, `outcome` (stored/exists/rejected/orphaned)                  |
+| `hippocampus.bridge.message.duration`  | histogram (s) | `broker`, `outcome`                                                    |
+| `hippocampus.bridge.body_bytes`        | histogram     | `broker`                                                               |
+| `hippocampus.bridge.recalls`           | counter       | `broker`, `outcome` (reinforced/missing/failed)                        |
+| `hippocampus.bridge.events`            | counter       | `broker`, `outcome` (created/exists/rejected/failed)                   |
+| `hippocampus.bridge.recall.batch_size` | histogram     | `broker`                                                               |
+| `hippocampus.client.rpc.requests`      | counter       | `endpoint`, `rpc`, `code`, `outcome`                                   |
+| `hippocampus.client.rpc.duration`      | histogram (s) | as above                                                               |
 
 `outcome` is five-valued rather than a success bool, because the four non-failures are operationally
 different and an SLO has to separate them: a memory the **service** declined for insignificance
@@ -784,6 +816,11 @@ different and an SLO has to separate them: a memory the **service** declined for
 without anything being written, and only `failed` is the bridge not doing its job. A message yielding
 several memories reports the **worst** of their outcomes, since the adapter is about to redeliver the
 whole message if any of them failed.
+
+`oversized` is MQTT's alone and comes from the adapter, not the store: a message the client refused
+to read because it was over `--max-packet-bytes`. It has no duration, since nothing was handled, and
+a repeating count of it is a session stalled on one message — see
+[Oversized MQTT packets](#oversized-mqtt-packets).
 
 `exists` is the one to watch, and it has its own shipped alert. It is a success — a redelivery
 re-presenting a record whose id came from upstream is a duplicate, not a second copy, and there is

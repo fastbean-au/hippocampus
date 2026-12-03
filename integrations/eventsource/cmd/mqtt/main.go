@@ -68,6 +68,7 @@ func registerFlags(fs *pflag.FlagSet, args []string) error {
 	fs.String("mqtt-password", "", "MQTT password")
 	fs.Int("qos", 1, "subscription QoS (0, 1, or 2); 1 makes manual acknowledgement meaningful")
 	fs.Bool("clean-session", false, "start a fresh session each connect (drops queued redelivery)")
+	fs.Uint32("max-packet-bytes", 1048576, "largest MQTT packet the client will read; a bigger one drops the connection unread (0 = unlimited)")
 	fs.Bool("version", false, "print the version and exit")
 
 	if err := fs.Parse(args); err != nil {
@@ -150,13 +151,14 @@ func run(ctx context.Context) error {
 	store := bridge.NewStore(client, transformer, time.Duration(viper.GetInt("call-timeout-seconds"))*time.Second, brokerName)
 
 	b := mqttbridge.New(mqttbridge.Config{
-		Broker:       viper.GetString("broker"),
-		Topic:        viper.GetString("topic"),
-		ClientID:     viper.GetString("client-id"),
-		Username:     viper.GetString("mqtt-username"),
-		Password:     viper.GetString("mqtt-password"),
-		QoS:          byte(viper.GetInt("qos")),
-		CleanSession: viper.GetBool("clean-session"),
+		Broker:         viper.GetString("broker"),
+		Topic:          viper.GetString("topic"),
+		ClientID:       viper.GetString("client-id"),
+		Username:       viper.GetString("mqtt-username"),
+		Password:       viper.GetString("mqtt-password"),
+		QoS:            byte(viper.GetInt("qos")),
+		CleanSession:   viper.GetBool("clean-session"),
+		MaxPacketBytes: viper.GetUint32("max-packet-bytes"),
 	}, store)
 
 	log.WithField("address", clientCfg.Address).Info("connecting to hippocampus")

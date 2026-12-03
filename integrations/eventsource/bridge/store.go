@@ -227,6 +227,15 @@ func (s *Store) recordExisting(ctx context.Context) {
 	))
 }
 
+// RecordOversized counts one message the adapter's broker client refused for exceeding its packet
+// size cap. It records no duration: the message was never read, let alone handled.
+func (s *Store) RecordOversized(ctx context.Context) {
+	tel.messages.Add(ctx, 1, observability.WithGroup(
+		attribute.String(attrBroker, s.broker),
+		attribute.String(attrOutcome, OutcomeOversized),
+	))
+}
+
 // record reports one message's outcome and how long handling it took.
 func (s *Store) record(ctx context.Context, outcome string, start time.Time) {
 	attrs := observability.WithGroup(

@@ -6,9 +6,11 @@ package mqtt
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/eclipse/paho.mqtt.golang/packets"
 	log "github.com/sirupsen/logrus"
 
 	"github.com/fastbean-au/hippocampus/integrations/eventsource/bridge"
@@ -37,6 +39,13 @@ type Config struct {
 	// CleanSession, when true, starts a fresh session each connect (dropping any queued redelivery).
 	// Off by default so a persistent session can redeliver unstored messages after a restart.
 	CleanSession bool
+
+	// MaxPacketBytes caps the MQTT Remaining Length of a packet the client will read (0 = no limit).
+	// paho reads each packet whole before the bridge sees it, and MQTT allows up to 256 MiB, so
+	// without a cap a broker or any publisher on a subscribed topic decides how much this process
+	// allocates per message. An oversized packet drops the connection rather than being read; see
+	// connectionLost for what that means for a QoS >= 1 session.
+	MaxPacketBytes uint32
 }
 
 // connectFunc connects a paho client built from the options; overridable in tests. It returns the
@@ -85,6 +94,8 @@ func (b *Bridge) Run(ctx context.Context) error {
 		SetClientID(b.cfg.ClientID).
 		SetCleanSession(b.cfg.CleanSession).
 		SetAutoAckDisabled(true).
+		SetMaxIncomingPacketSize(b.cfg.MaxPacketBytes).
+		SetConnectionLostHandler(b.connectionLost(ctx)).
 		SetOnConnectHandler(func(c mqtt.Client) {
 			// Subscribe on connect so a reconnect re-establishes the subscription.
 			if token := c.Subscribe(b.cfg.Topic, b.cfg.QoS, handler); token.Wait() && token.Error() != nil {
@@ -105,15 +116,48 @@ func (b *Bridge) Run(ctx context.Context) error {
 	defer client.Disconnect(250)
 
 	log.WithFields(log.Fields{
-		"broker": b.cfg.Broker,
-		"topic":  b.cfg.Topic,
-		"qos":    b.cfg.QoS,
+		"broker":           b.cfg.Broker,
+		"topic":            b.cfg.Topic,
+		"qos":              b.cfg.QoS,
+		"max_packet_bytes": b.cfg.MaxPacketBytes,
 	}).
 		Info("MQTT bridge subscribed")
 
 	<-ctx.Done()
 
 	return nil
+}
+
+// connectionLost returns the paho callback for a dropped connection; paho reconnects on its own
+// afterwards, with an exponential backoff (up to MaxReconnectInterval, 10 minutes by default) when
+// the losses come back to back.
+//
+// A packet over MaxPacketBytes is the case worth singling out. paho refuses it from the fixed header
+// alone, before reading or allocating the body, and drops the connection, so the message is never
+// acked. Under QoS 0 it is simply lost. Under QoS >= 1 with a persistent session the broker
+// redelivers it on every reconnect and the connection drops again each time: the bridge does not
+// spin (paho's backoff bounds it), but nothing behind that message on the session is delivered
+// until the cap is raised or the broker is told to refuse such messages from publishers. That is
+// the same trade Kafka's poison message makes, and it is reported loudly for the same reason.
+func (b *Bridge) connectionLost(ctx context.Context) mqtt.ConnectionLostHandler {
+	return func(_ mqtt.Client, err error) {
+		if errors.Is(err, packets.ErrPacketTooLarge) {
+			b.store.RecordOversized(ctx)
+
+			log.WithError(err).
+				WithField("broker", b.cfg.Broker).
+				WithField("max_packet_bytes", b.cfg.MaxPacketBytes).
+				Error("MQTT packet over --max-packet-bytes refused; connection dropped. At QoS >= 1 the " +
+					"broker redelivers it on reconnect and the session stalls until --max-packet-bytes " +
+					"is raised or the broker caps message size")
+
+			return
+		}
+
+		log.WithError(err).
+			WithField("broker", b.cfg.Broker).
+			Warn("MQTT connection lost; reconnecting")
+	}
 }
 
 // messageHandler returns the paho callback that stores a message and acks it on success. A store
