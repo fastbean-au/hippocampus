@@ -40,11 +40,11 @@ import (
 //     by its own row, byte and age caps, which the consolidating instance applies at the end of
 //     every cycle (PruneChangeLog). A log inside the target would make every write evict.
 //
-//  5. Instances fan out by POLLING it (hippocampus/watchlog.go), not by LISTEN/NOTIFY. Polling is
-//     one indexed range read per interval, the same on all three dialects, and it is what any
-//     notification scheme would fall back to on a reconnect anyway. NOTIFY would cut the latency
-//     on Postgres alone; it can be added under the same cursor without changing anything a client
-//     sees.
+//  5. Instances fan out by POLLING it (hippocampus/watchlog.go). Polling is one indexed range read
+//     per interval, the same on all three dialects, and it is what any notification scheme falls
+//     back to on a reconnect anyway. On PostgreSQL a NOTIFY from the change's transaction wakes the
+//     readers as it commits (changenotify.go, item 209), under the same cursor and with the poll
+//     kept as the fallback, so nothing a client sees changes but the latency.
 //
 // seq is the cursor, and it is only a cursor once the reader allows for commit order. Sequence
 // numbers are handed out at insert and become visible at commit, so on a server dialect seq 7 can
@@ -182,7 +182,9 @@ func (d *DB) logChanges(tx *sql.Tx, deliveries []CallbackDelivery) error {
 		}
 	}
 
-	return nil
+	// Once per transaction, however many rows it wrote: the notification is delivered at commit and
+	// only says that there is something to read (changenotify.go).
+	return d.notifyChanges(context.Background(), tx)
 }
 
 // insertChange writes one row.
@@ -228,7 +230,14 @@ func (d *DB) AppendChange(ctx context.Context, change Change) error {
 		change.RecordedAt = time.Now().UnixNano()
 	}
 
-	return d.insertChange(ctx, d.sql, change)
+	if err := d.insertChange(ctx, d.sql, change); err != nil {
+
+		return err
+	}
+
+	// After the insert rather than with it: the insert has committed, and a notification sent first
+	// could wake a reader to a row it cannot see yet.
+	return d.notifyChanges(ctx, d.sql)
 }
 
 // ReadChanges returns the changes after afterSeq, oldest first, at most limit of them. A positive

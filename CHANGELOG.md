@@ -76,6 +76,14 @@ by a `repository_dispatch`, so each states for itself which service version it w
   reconnect after a dropped connection and resume where they left off. See [Watching for
   changes](docs/api.md#watching-for-changes).
 
+### Changed
+
+- **Watch hears a change as it commits on PostgreSQL.** With the change log on, each instance
+  listens for a `NOTIFY` the change's transaction sends, rather than waiting up to
+  `watch.changeLog.pollIntervalMillis`; the poll stays as the fallback, and MySQL, MariaDB and
+  SQLite poll as before. The listener holds one pool connection per instance. See [the change
+  log](docs/configuration.md#the-change-log).
+
 ## [0.55.1] - 2026-12-02
 
 ### Security

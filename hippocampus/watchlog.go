@@ -41,6 +41,12 @@ import (
 //
 // The reader's cursor is also the bound every replay reads to. A replay that read past it could send
 // a change the reader has not settled, and then skip the one in the gap when it did settle.
+//
+// Where the store can notify (PostgreSQL; db/changenotify.go, item 209), the reader also LISTENS,
+// and reads as soon as a change commits rather than up to a poll interval later. The poll stays as
+// the fallback for a listener that has dropped, and for the stores that cannot notify at all; a gap
+// being held is re-read when its grace runs out whatever the interval, since a seq that rolled back
+// sends no notification to end it.
 
 // changeReadBatch is how many changes one poll or one replay page reads.
 var changeReadBatch = 500
@@ -73,6 +79,25 @@ type changeReader struct {
 
 	stop    chan struct{}
 	stopped chan struct{}
+
+	// wake is the listener's nudge to read now: one slot, so a burst of notifications that arrives
+	// while a read is pending costs one more read, not one each. Nil when nothing listens.
+	wake chan struct{}
+
+	// woken counts the nudges sent, for tests that need to know the listener is up.
+	woken atomic.Int64
+
+	// stopListening ends the listener, and listened is closed once it has gone. Both nil when
+	// nothing listens.
+	stopListening context.CancelFunc
+	listened      chan struct{}
+}
+
+// changeListener is a store that can wake the reader when a change commits (db.DB on PostgreSQL).
+// Asserted for rather than required, as the change sink is, so a store without it simply polls.
+type changeListener interface {
+	ChangeNotifying() bool
+	ListenForChanges(ctx context.Context, wake func()) error
 }
 
 // startChangeReader starts the reader when the store records a change log. A no-op otherwise, and
@@ -109,9 +134,53 @@ func (s *Server) startChangeReader() {
 
 	s.changes = reader
 
-	log.Infof("watch: reading the change log every %s, from seq %d", interval, head)
+	if s.startChangeListener(reader) {
+		log.Infof("watch: reading the change log as changes commit, and every %s, from seq %d", interval, head)
+	} else {
+		log.Infof("watch: reading the change log every %s, from seq %d", interval, head)
+	}
 
 	go s.changeReadLoop(reader)
+}
+
+// startChangeListener starts the reader's listener when the store can notify, and reports whether
+// it did. A listener that cannot be held (db.ErrNoChangeNotifications) leaves the reader polling,
+// which is all it loses.
+func (s *Server) startChangeListener(reader *changeReader) bool {
+	store, ok := s.db.(changeListener)
+	if !ok || !store.ChangeNotifying() {
+
+		return false
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	reader.wake = make(chan struct{}, 1)
+	reader.stopListening = cancel
+	reader.listened = make(chan struct{})
+
+	go func() {
+		defer close(reader.listened)
+
+		if err := store.ListenForChanges(ctx, reader.nudge); err != nil {
+			log.Warnf("watch: not listening for changes, polling the change log alone: %s", err.Error())
+		}
+	}()
+
+	return true
+}
+
+// nudge asks the reader to read now. It never blocks: a nudge already pending covers this one.
+func (r *changeReader) nudge() {
+	r.woken.Add(1)
+
+	select {
+
+	case r.wake <- struct{}{}:
+
+	default:
+
+	}
 }
 
 // stopChangeReader stops the reader and waits for it.
@@ -121,11 +190,17 @@ func (s *Server) stopChangeReader() {
 		return
 	}
 
+	if s.changes.stopListening != nil {
+		s.changes.stopListening()
+		<-s.changes.listened
+	}
+
 	close(s.changes.stop)
 	<-s.changes.stopped
 }
 
-// changeReadLoop polls until stopped. A poll that filled its batch goes again at once.
+// changeReadLoop polls until stopped. A poll that filled its batch goes again at once; otherwise it
+// waits out the interval, a nudge from the listener, or the end of a gap's grace.
 func (s *Server) changeReadLoop(reader *changeReader) {
 	defer close(reader.stopped)
 
@@ -150,10 +225,25 @@ func (s *Server) changeReadLoop(reader *changeReader) {
 		case <-reader.stop:
 			return
 
-		case <-time.After(reader.interval):
+		case <-reader.wake:
+
+		case <-time.After(reader.nextRead(time.Now())):
 
 		}
 	}
+}
+
+// nextRead is how long the reader waits before reading again unprompted: the poll interval, or less
+// when a gap's grace runs out sooner. Without a listener the interval is normally the shorter; with
+// one it may be minutes, and a gap left by a rollback would otherwise hold every change behind it
+// until the next poll.
+func (r *changeReader) nextRead(now time.Time) time.Duration {
+	if r.gapSeq == 0 {
+
+		return r.interval
+	}
+
+	return max(min(r.interval, r.gapSince.Add(r.gapGrace).Sub(now)), 0)
 }
 
 // readChangesOnce reads one batch past the cursor and publishes the contiguous run at its front. It

@@ -1809,7 +1809,9 @@ otherwise allows unlimited open connections and a burst of concurrent RPCs can e
 database's connection slots. SQLite is always single-connection and ignores these. In a replicated
 deployment keep the **sum** of `maxOpenConns` across every instance below the server's
 `max_connections`, leaving headroom for the consolidator's instance-lock keepalive connection and
-any superuser reserve — see [Operations](operations.md#connection-pool-sizing-server-drivers).
+any superuser reserve. With [the change log](#the-change-log) on PostgreSQL, each instance also
+holds one pool connection listening for changes. See
+[Operations](operations.md#connection-pool-sizing-server-drivers).
 
 MySQL support requires MySQL 8.0.20 or later (the upserts use the `ON DUPLICATE KEY UPDATE` row
 alias). One MySQL-specific bound: ids are `VARCHAR(255)` there (MySQL cannot index an unbounded
@@ -2833,7 +2835,13 @@ of every cycle; a client whose cursor the caps have removed is refused with `OUT
 re-reads.
 
 Each instance reads the log every `pollIntervalMillis`, so an event arrives roughly that long after
-it commits. On PostgreSQL and MySQL a sequence number is visible only once its transaction commits, so
+it commits. On PostgreSQL each instance also `LISTEN`s, and the transaction that records a change
+sends a `NOTIFY`, so the instance reads the log as the change commits and the poll becomes the
+fallback, for while a dropped listener reconnects. The listener holds one connection from the pool
+for as long as the service runs, so a pool smaller than 3 (`storage.pool.maxOpenConns`) is not
+listened on and polls alone. MySQL, MariaDB and SQLite have no equivalent and always poll.
+
+On PostgreSQL and MySQL a sequence number is visible only once its transaction commits, so
 the reader holds a missing number open for up to ten seconds before taking it to have rolled back,
 and the changes after it wait with it. A rollback of a change-recording write is rare; SQLite has one
 writer and never leaves such a gap.
@@ -2851,7 +2859,7 @@ wanted. To prevent that, a stream whose position has moved past changes it filte
 | `watch.changeLog.maxRows`                 | `1000000` | Row cap; the oldest changes go first. 0 removes the bound.                                 |
 | `watch.changeLog.maxBytes`                | `0`       | Byte cap, measured against the stored payloads. 0 removes the bound.                       |
 | `watch.changeLog.maxAgeHours`             | `24`      | Age cap: how long a disconnected client can be away and still resume. 0 removes the bound. |
-| `watch.changeLog.pollIntervalMillis`      | `500`     | How often each instance reads the log for its watchers.                                    |
+| `watch.changeLog.pollIntervalMillis`      | `500`     | How often each instance reads the log for its watchers. The fallback on PostgreSQL.        |
 | `watch.changeLog.progressIntervalSeconds` | `30`      | How often a stream may report progress past changes it filtered out. 0 sends none.         |
 
 ### Transfer and archive

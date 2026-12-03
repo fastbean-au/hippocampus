@@ -1959,7 +1959,9 @@ these settings.
 
 Size the pool per instance, then check the fleet total: the **sum of `maxOpenConns` across every
 instance** sharing the database must stay below the server's `max_connections`, with headroom for
-the consolidator's pinned keepalive connection and any superuser/monitoring reserve. For example,
+the consolidator's pinned keepalive connection and any superuser/monitoring reserve. With the change
+log on (`watch.changeLog.enabled`), every PostgreSQL instance holds one connection of its pool
+listening for changes, so `maxOpenConns` must be at least 3 for it to listen at all. For example,
 with Postgres's default `max_connections` of 100 and five instances, 25 each already reaches the
 ceiling — lower `maxOpenConns` or raise `max_connections`. Keep `maxIdleConns` at (or near)
 `maxOpenConns` so steady load reuses connections instead of churning them open and closed.

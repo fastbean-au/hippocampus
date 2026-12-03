@@ -228,8 +228,9 @@ func (d *DB) SetQueryTimeout(timeout time.Duration) {
 // instance-lock keepalive's reacquisition path). Called once at startup from main before serving; a
 // non-positive maxOpenConns leaves the pool unbounded, and a non-positive maxIdleConns defaults to
 // maxOpenConns so a steady load does not churn connections open and closed. The pinned lock
-// connection counts as one of the open connections, so maxOpenConns must exceed 1. SQLite caps
-// itself at one connection in New and never calls this.
+// connection counts as one of the open connections, so maxOpenConns must exceed 1, and so does the
+// change log's listener (changenotify.go), which is not started on a pool under
+// minPoolForListener. SQLite caps itself at one connection in New and never calls this.
 func (d *DB) SetPoolLimits(maxOpenConns int, maxIdleConns int) {
 	if maxOpenConns <= 0 {
 		return

@@ -3,9 +3,10 @@ package db
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"fmt"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -209,4 +210,57 @@ func (d *DB) usedBytesLiveRows(ctx context.Context) (int64, error) {
 		d.rowsFootprint(linkRows, 0)
 
 	return used, nil
+}
+
+// awaitChangeNotifications LISTENs on conn for the change log's notifications and calls wake for
+// each one this store's schema sent, until the connection fails or ctx ends (see changenotify.go).
+// wake is also called once the listener is established, for whatever committed before it was.
+//
+// The listening is done on the driver's own connection, which database/sql has no verb for, and
+// the connection is always handed back as bad so the pool closes it rather than reusing a session
+// that is still subscribed. It reports whether LISTEN took effect.
+func (d *DB) awaitChangeNotifications(ctx context.Context, conn *sql.Conn, wake func()) (bool, error) {
+	established := false
+
+	err := conn.Raw(func(driverConn any) error {
+		pgxConn, ok := driverConn.(*stdlib.Conn)
+		if !ok {
+
+			return fmt.Errorf("%w: listening needs a pgx connection, got %T", sqldriver.ErrBadConn, driverConn)
+		}
+
+		listener := pgxConn.Conn()
+
+		var schema string
+
+		if err := listener.QueryRow(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
+
+			return fmt.Errorf("%w: reading the listener's schema: %w", sqldriver.ErrBadConn, err)
+		}
+
+		if _, err := listener.Exec(ctx, `LISTEN `+changeNotifyChannel); err != nil {
+
+			return fmt.Errorf("%w: listening for changes: %w", sqldriver.ErrBadConn, err)
+		}
+
+		established = true
+
+		log.Debugf("watch: listening for the change log's notifications in schema %s", schema)
+
+		wake()
+
+		for {
+			notification, err := listener.WaitForNotification(ctx)
+			if err != nil {
+
+				return fmt.Errorf("%w: waiting for a change: %w", sqldriver.ErrBadConn, err)
+			}
+
+			if notification.Payload == schema {
+				wake()
+			}
+		}
+	})
+
+	return established, err
 }

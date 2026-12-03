@@ -292,10 +292,19 @@ from viper once in `New()`. `sleep.go` holds the core consolidation logic:
   target**, like the forgotten log: excluded from `UsedBytes` (80 bytes a row plus the measured
   payload), reported in `AncillaryStorage`, pruned by row, byte and age caps on the consolidator at
   the end of each cycle, emptied by `Purge` (whose cursors then fail with `OUT_OF_RANGE`). (4)
-  **Polling, not `LISTEN/NOTIFY`.** Each instance's reader (`hippocampus/watchlog.go`) reads past its
-  cursor every `pollIntervalMillis`: one primary-key range read, the same on three dialects, and what
-  a notification scheme falls back to after a reconnect anyway. NOTIFY would cut Postgres latency
-  alone and can sit under the same cursor later. (5) **Commit order is not seq order** on a server
+  **Polling, woken by `NOTIFY` on Postgres.** Each instance's reader (`hippocampus/watchlog.go`)
+  reads past its cursor every `pollIntervalMillis`: one primary-key range read, the same on three
+  dialects, and what a notification scheme falls back to after a reconnect anyway. On Postgres
+  (item 209, `db/changenotify.go`) the change's own transaction also runs `pg_notify` once, which
+  is delivered at commit, so a woken reader can see the row and a rolled-back change wakes no one.
+  The payload is `current_schema()` and the listener ignores other schemas', so stores sharing a
+  database do not wake each other. The listener is a pool connection held through `Conn.Raw` and
+  always discarded as bad afterwards, since a pooled session left subscribed would collect
+  notifications forever; it wakes the reader on every (re)connect for what it missed, retries with
+  a doubling delay to 30 s, and is not started on a pool under 3 (lock, listener, work). The poll
+  stays, and a gap being held is re-read when its grace runs out rather than at the next poll,
+  since a seq that rolled back sends no notification. A statement-level trigger was rejected: it
+  saves a round trip per change-recording transaction at the cost of a migration and PL/pgSQL. (5) **Commit order is not seq order** on a server
   dialect: a seq is taken at insert and visible at commit. The reader advances only over a
   contiguous run, holding a gap for `changeGapGrace` (10 s) before taking it as a rollback, and every
   replay reads only up to the reader's settled cursor, so a replay can never pass a change still in

@@ -321,6 +321,14 @@ type dialect struct {
 	// server they would have to upgrade. On the embedded dialect that is the SQLite library compiled
 	// into this binary, which is the same thing.
 	versionQuery string
+
+	// notifyChange is a statement run inside every transaction that records into the change log,
+	// waking the readers that listen for it (changenotify.go) once the transaction commits. Empty
+	// where the dialect has no notification to send, and there every reader polls alone. Only
+	// PostgreSQL has one: LISTEN/NOTIFY is delivered at commit, in commit order, which is exactly
+	// when a reader can see the row. Its payload is the schema, so stores sharing a database in
+	// separate schemas do not wake one another's readers.
+	notifyChange string
 }
 
 // dialects is the table. One row per dialect; a fourth is a fourth row plus whatever structural
@@ -384,6 +392,7 @@ var dialects = map[driver]*dialect{
 		countsChangedRows:     false,
 		idCollationMigration:  false,
 		versionQuery:          `SELECT 'SQLite ' || sqlite_version()`,
+		notifyChange:          "",
 	},
 
 	driverPostgres: {
@@ -459,6 +468,7 @@ var dialects = map[driver]*dialect{
 		// server_version rather than version(): the latter carries the compiler and the platform
 		// the server was built on, which is a paragraph where a label is wanted.
 		versionQuery: `SELECT 'PostgreSQL ' || current_setting('server_version')`,
+		notifyChange: `SELECT pg_notify('` + changeNotifyChannel + `', current_schema())`,
 	},
 
 	driverMySQL: {
@@ -557,6 +567,7 @@ var dialects = map[driver]*dialect{
 		countsChangedRows:     true,
 		idCollationMigration:  true,
 		versionQuery:          `SELECT CONCAT('MySQL ', VERSION())`,
+		notifyChange:          "",
 	},
 }
 

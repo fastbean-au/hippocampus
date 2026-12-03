@@ -131,8 +131,10 @@ With it **on**:
   as the cursor like any other; it keeps a client that watches rare kinds from holding a cursor
   the caps have removed. Sent at most every `watch.changeLog.progressIntervalSeconds`, and only when
   the position has moved.
-- **A poll behind.** Events arrive about `watch.changeLog.pollIntervalMillis` after they commit, in
-  `seq` order. `seq` increases along a stream but is not contiguous: other watchers' kinds and
+- **As they commit on PostgreSQL, a poll behind elsewhere.** On PostgreSQL each instance listens
+  for a notification the change's transaction sends, so an event arrives as it commits. On MySQL,
+  MariaDB and SQLite, and on PostgreSQL while a listener reconnects, events arrive about
+  `watch.changeLog.pollIntervalMillis` after they commit. Either way they arrive in `seq` order. `seq` increases along a stream but is not contiguous: other watchers' kinds and
   groups, and rolled-back writes, take numbers too.
 
 - **Scoped.** A group-scoped token sees only items in its groups, a forgotten record judged by the
