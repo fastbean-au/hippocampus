@@ -21,6 +21,10 @@ func setWatchDefaults() {
 	viper.SetDefault("watch.changeLog.maxRows", 1000000)
 	viper.SetDefault("watch.changeLog.maxAgeHours", 24)
 	viper.SetDefault("watch.changeLog.pollIntervalMillis", 500)
+
+	// Well inside the default age cap, so a stream's cursor is never the oldest thing in the log, and
+	// rare enough that a quiet stream costs a message a minute or two at most. 0 sends none.
+	viper.SetDefault("watch.changeLog.progressIntervalSeconds", 30)
 }
 
 // watchProblems checks the watch.* keys. A negative bound is a typo; a poll interval that is not
@@ -32,6 +36,7 @@ func watchProblems() []error {
 		"watch.changeLog.maxRows",
 		"watch.changeLog.maxBytes",
 		"watch.changeLog.maxAgeHours",
+		"watch.changeLog.progressIntervalSeconds",
 	}
 
 	for _, key := range bounds {

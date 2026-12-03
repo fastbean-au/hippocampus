@@ -57,6 +57,11 @@ type changeReader struct {
 	// replay up to it.
 	settled atomic.Int64
 
+	// published is the highest seq offered to every watcher, stored AFTER the offer: the other side
+	// of settled. A stream whose buffer is empty has therefore sent everything at or below it that
+	// it wanted, which is what lets it report progress (progressFor) without skipping a change.
+	published atomic.Int64
+
 	interval time.Duration
 
 	// gapGrace is changeGapGrace, held per reader so a test can shorten it.
@@ -100,6 +105,7 @@ func (s *Server) startChangeReader() {
 	}
 
 	reader.settled.Store(head)
+	reader.published.Store(head)
 
 	s.changes = reader
 
@@ -188,6 +194,8 @@ READ:
 		reader.settled.Store(change.Seq)
 
 		s.watch.publishEvent(ctx, changeToEvent(change))
+
+		reader.published.Store(change.Seq)
 	}
 
 	return len(changes) == changeReadBatch && reader.gapSeq == 0
@@ -397,4 +405,25 @@ const cursorHeader = "hippocampus-watch-seq"
 // cursorHeaderValue renders the header's value.
 func cursorHeaderValue(cursor *watchCursor) string {
 	return strconv.FormatInt(cursor.seq, 10)
+}
+
+// progressFor is the progress event a stream may send now, if any: its position in the log has moved
+// past the last seq it sent, because changes it does not take went by.
+//
+// The position is the reader's published mark, read BEFORE the stream's buffer is looked at. Every
+// change at or below it was offered to this watcher before the mark was stored, so an empty buffer
+// and no drops mean each one is either sent or not for this watcher - and none can arrive later
+// carrying a seq at or below the cursor this moves it to. With anything buffered or dropped, the
+// stream has changes to send first and reports nothing.
+func (s *Server) progressFor(w *watcher, cursor *watchCursor) (*contract.WatchEvent, bool) {
+	position := s.changes.published.Load()
+
+	if len(w.events) > 0 || w.dropped.Load() > 0 || position <= cursor.seq {
+
+		return nil, false
+	}
+
+	cursor.seq = position
+
+	return &contract.WatchEvent{Seq: position, Time: time.Now().UnixNano(), Progress: true}, true
 }

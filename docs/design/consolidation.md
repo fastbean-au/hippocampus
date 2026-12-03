@@ -307,6 +307,17 @@ from viper once in `New()`. `sleep.go` holds the core consolidation logic:
   caps took it they may have taken what followed. (7) Rejected: a watermark table for "trimmed
   through" (existence of the cursor row says the same with no extra state); `optional after_seq`
   (the contract uses no proto3 `optional`, and `resume` makes "replay from the start" expressible).
+  (8) **Progress, and following.** A cursor is the last seq a client received, so one watching rare
+  kinds held a cursor the caps could remove. A stream now sends a `progress` event (no kind, no
+  items, a seq) every `progressIntervalSeconds` when its position has moved. The position is the
+  reader's `published` mark, stored after a change is offered to every watcher and read before the
+  stream checks its buffer is empty and nothing dropped: so every change at or below it is sent or
+  not wanted, and none can arrive later below the new cursor. `settled` (stored before the offer)
+  would not do, since a change can sit between the two. A heartbeat on a timer regardless of
+  movement was rejected as traffic that says nothing. `hippo watch --follow` and Python
+  `watch(follow=True)` reconnect on `UNAVAILABLE` or `ABORTED` with a doubling delay to 30 s,
+  taking the start cursor from the response header and advancing it on every event, progress
+  included; any other status, `OUT_OF_RANGE` above all, ends the watch.
 
 **No "never forget".** A pinned flag exempting a memory from
 consolidation and eviction was considered and rejected: the store exists to forget, and a memory

@@ -205,7 +205,7 @@ configuration does. See [Where a memory stands](operations.md#where-a-memory-sta
 | `forgotten clear` | delete records from the forgotten log (`--before` or `--all`)                                  |
 | `callbacks queue` | show the outbound callback queue: depth, ages, attempt counts (`--kind`, `--limit`)            |
 | `callbacks clear` | discard pending callbacks (`--before` or `--all`)                                              |
-| `watch`           | follow the store's changes as they commit, until interrupted (`--kind`, `--resume`)            |
+| `watch`           | follow the store's changes as they commit, until interrupted (`--kind`, `--resume`, `--follow`) |
 | `purge`           | delete every event and memory (requires `--yes`)                                               |
 
 `sleep --dry-run` reports what a cycle would forget and deletes nothing — see
@@ -258,7 +258,11 @@ JSON object per line. It needs the gRPC transport (the default), since the HTTP 
 the service's [change log](configuration.md#the-change-log) it is live only: what happened while it
 was not running is not replayed, and a line reporting dropped events means it fell behind. With the
 log on, each line starts with the change's `#seq`, and `--resume --after-seq N` replays what came
-after `N` before going live (`--after-seq 0`, everything the log holds). See [Watching for
+after `N` before going live (`--after-seq 0`, everything the log holds). `--follow` keeps it
+running across a dropped connection or a restarted instance: it reconnects with a growing delay (up
+to 30 s) and resumes after the last `seq` it passed, so nothing is missed or printed twice. It stops
+on a cursor the log has removed (`OUT_OF_RANGE`), which only a re-read recovers from. Progress events
+move that cursor and are printed only with `--output json`. See [Watching for
 changes](api.md#watching-for-changes).
 
 `whoami` reports the token's [group scope](configuration.md#group-scoping) on its own line —

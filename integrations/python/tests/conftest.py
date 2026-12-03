@@ -32,6 +32,7 @@ class FakeService(rpc.HippocampusServicer):
         self.metadata: Dict[str, Any] = {}
         self.responses: Dict[str, Any] = {}
         self.fail_with: Optional[tuple] = None
+        self.watch_requests: List[Any] = []
 
     def _record(self, name: str, request: Any, context: grpc.ServicerContext, default: Any) -> Any:
         self.calls.append(name)
@@ -224,11 +225,34 @@ class FakeService(rpc.HippocampusServicer):
     def Clear(self, request, context):
         return self._record("Clear", request, context, pb.ClearResponse())
 
-    # The change feed: streams whatever the test queued under "Watch", then ends.
+    # The change feed: streams whatever the test queued under "Watch", then ends. A test of
+    # reconnecting queues "WatchStreams" instead: one (cursor header, events, ending status) per
+    # call, in order, with every request kept in watch_requests.
 
     def Watch(self, request, context):
-        for event in self._record("Watch", request, context, []):
+        scripts = self.responses.get("WatchStreams")
+
+        if scripts is None:
+            for event in self._record("Watch", request, context, []):
+                yield event
+
+            return
+
+        self.watch_requests.append(request)
+
+        if not scripts:
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, "the test queued no more streams")
+
+        header, events, end = scripts.pop(0)
+
+        if header is not None:
+            context.send_initial_metadata((("hippocampus-watch-seq", str(header)),))
+
+        for event in events:
             yield event
+
+        if end is not None:
+            context.abort(end, "scripted end of stream")
 
 
 @pytest.fixture

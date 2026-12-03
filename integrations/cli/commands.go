@@ -1193,52 +1193,6 @@ func runCallbackQueue(ctx context.Context, client contract.HippocampusClient, fs
 	return r.render(resp)
 }
 
-// runWatch follows the store's changes until interrupted, one event per line. It needs the gRPC
-// transport: the gateway cannot stream, and the HTTP client says so. --resume replays the change log
-// after --after-seq first, which the service refuses when it keeps no change log.
-func runWatch(ctx context.Context, client contract.HippocampusClient, fs *pflag.FlagSet, r *renderer) error {
-	var kinds []contract.CallbackKind
-
-	for _, value := range strs(fs, "kind") {
-		kind, err := callbackKindNamed(value, "kind")
-		if err != nil {
-			return err
-		}
-
-		kinds = append(kinds, kind)
-	}
-
-	stream, err := client.Watch(ctx, &contract.WatchRequest{
-		Kinds:    kinds,
-		Resume:   b(fs, "resume"),
-		AfterSeq: i64(fs, "after-seq"),
-	})
-	if err != nil {
-		return err
-	}
-
-	for {
-		event, err := stream.Recv()
-
-		switch {
-
-		case err == nil:
-
-		case ctx.Err() != nil, errors.Is(err, io.EOF):
-			// Interrupted, which is how a watch is meant to end, or ended by the service.
-			return nil
-
-		default:
-			return err
-
-		}
-
-		if err := r.renderWatchEvent(event); err != nil {
-			return err
-		}
-	}
-}
-
 // runCallbackClear discards pending deliveries. It requires --before or --all for the same reason
 // the RPC does, and a sharper one than the forgotten log's: what this destroys is not a record of a
 // notification but the notification itself, and nothing else will ever send it.

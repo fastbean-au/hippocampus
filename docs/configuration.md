@@ -255,6 +255,7 @@ the service's own key reads, so a key cannot be added without a row; regenerate 
 | `watch.changeLog.maxBytes` | — | Keep at most (bytes) | [Every watch key](#every-watch-key) |
 | `watch.changeLog.maxRows` | `1000000` | Keep at most (changes) | [Every watch key](#every-watch-key) |
 | `watch.changeLog.pollIntervalMillis` | `500` | Read the log every (milliseconds) | [Every watch key](#every-watch-key) |
+| `watch.changeLog.progressIntervalSeconds` | `30` | Report a stream's progress every (seconds) | [Every watch key](#every-watch-key) |
 
 <!-- config-index:end -->
 
@@ -2837,15 +2838,21 @@ the reader holds a missing number open for up to ten seconds before taking it to
 and the changes after it wait with it. A rollback of a change-recording write is rare; SQLite has one
 writer and never leaves such a gap.
 
+A client's cursor is the last `seq` it received, so a client watching only rare kinds could hold
+one old enough for the caps to remove, and be refused a resume although it missed nothing it
+wanted. To prevent that, a stream whose position has moved past changes it filtered out sends a
+**progress** event every `progressIntervalSeconds`: no kind, no items, just the `seq` to store.
+
 #### Every watch key
 
-| Key                                   | Default   | Meaning                                                                                       |
-| ------------------------------------- | --------- | --------------------------------------------------------------------------------------------- |
-| `watch.changeLog.enabled`             | `false`   | Record every change into the change log, making `Watch` resumable and store-wide.             |
-| `watch.changeLog.maxRows`             | `1000000` | Row cap; the oldest changes go first. 0 removes the bound.                                    |
-| `watch.changeLog.maxBytes`            | `0`       | Byte cap, measured against the stored payloads. 0 removes the bound.                          |
-| `watch.changeLog.maxAgeHours`         | `24`      | Age cap: how long a disconnected client can be away and still resume. 0 removes the bound.    |
-| `watch.changeLog.pollIntervalMillis`  | `500`     | How often each instance reads the log for its watchers.                                       |
+| Key                                       | Default   | Meaning                                                                                    |
+| ----------------------------------------- | --------- | ------------------------------------------------------------------------------------------ |
+| `watch.changeLog.enabled`                 | `false`   | Record every change into the change log, making `Watch` resumable and store-wide.          |
+| `watch.changeLog.maxRows`                 | `1000000` | Row cap; the oldest changes go first. 0 removes the bound.                                 |
+| `watch.changeLog.maxBytes`                | `0`       | Byte cap, measured against the stored payloads. 0 removes the bound.                       |
+| `watch.changeLog.maxAgeHours`             | `24`      | Age cap: how long a disconnected client can be away and still resume. 0 removes the bound. |
+| `watch.changeLog.pollIntervalMillis`      | `500`     | How often each instance reads the log for its watchers.                                    |
+| `watch.changeLog.progressIntervalSeconds` | `30`      | How often a stream may report progress past changes it filtered out. 0 sends none.         |
 
 ### Transfer and archive
 

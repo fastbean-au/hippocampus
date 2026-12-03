@@ -126,6 +126,11 @@ With it **on**:
 - **Caught up, not dropped.** A watcher too slow for its buffer is replayed what it missed from the
   log (`hippocampus.watch.replayed`); `dropped` stays 0.
 - **Store-wide.** Every instance reads the log, so any instance serves every instance's changes.
+- **Progress.** An event with `progress: true` reports no change, only that the stream has passed
+  every change up to its `seq`, including ones its kinds and groups filtered out. Store its `seq`
+  as the cursor like any other; it keeps a client that watches rare kinds from holding a cursor
+  the caps have removed. Sent at most every `watch.changeLog.progressIntervalSeconds`, and only when
+  the position has moved.
 - **A poll behind.** Events arrive about `watch.changeLog.pollIntervalMillis` after they commit, in
   `seq` order. `seq` increases along a stream but is not contiguous: other watchers' kinds and
   groups, and rolled-back writes, take numbers too.

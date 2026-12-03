@@ -429,6 +429,10 @@ type Server struct {
 	changes       *changeReader
 	changeLogPoll time.Duration
 
+	// watchProgress is watch.changeLog.progressIntervalSeconds: how often a stream on the change log
+	// may report progress (watchlog.go's progressFor). Zero sends none.
+	watchProgress time.Duration
+
 	callbackBounds db.QueueBounds
 
 	// callbacksConfig is the callbacks.* configuration, kept so a standby that takes over can start
@@ -671,6 +675,7 @@ func New(deps Dependencies, cfg Config) *Server {
 		indexRebuildFailures: make(map[string]time.Time),
 		callbacksConfig:      cfg.Callbacks,
 		changeLogPoll:        cfg.Watch.ChangeLogPollInterval,
+		watchProgress:        cfg.Watch.ProgressInterval,
 		scheduledExport:      cfg.ScheduledExport,
 		gatewayEnabled:       cfg.Deployment.GatewayPort > 0,
 	}

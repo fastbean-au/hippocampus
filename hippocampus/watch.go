@@ -397,6 +397,17 @@ func (s *Server) Watch(in *contract.WatchRequest, stream grpc.ServerStreamingSer
 		}
 	}
 
+	// A nil channel never fires, so with the log off or progress disabled the case drops out.
+	var progress <-chan time.Time
+
+	if cursor != nil && s.watchProgress > 0 {
+		ticker := time.NewTicker(s.watchProgress)
+		defer ticker.Stop()
+
+		progress = ticker.C
+	}
+
+STREAM:
 	for {
 		select {
 
@@ -407,6 +418,17 @@ func (s *Server) Watch(in *contract.WatchRequest, stream grpc.ServerStreamingSer
 			span.AddEvent("watch closed by shutdown")
 
 			return status.Error(codes.Unavailable, "the service is shutting down")
+
+		case <-progress:
+			event, ok := s.progressFor(w, cursor)
+			if !ok {
+				continue STREAM
+			}
+
+			if err := stream.Send(event); err != nil {
+
+				return err
+			}
 
 		case event := <-w.events:
 			if cursor != nil {
@@ -425,7 +447,7 @@ func (s *Server) Watch(in *contract.WatchRequest, stream grpc.ServerStreamingSer
 
 				// Already sent by a replay, or by the catch-up just now.
 				if event.GetSeq() <= cursor.seq {
-					continue
+					continue STREAM
 				}
 
 				cursor.seq = event.GetSeq()

@@ -136,6 +136,10 @@ type WatchConfig struct {
 	// ChangeLogPollInterval is watch.changeLog.pollIntervalMillis: how often this instance reads the
 	// change log for its watchers.
 	ChangeLogPollInterval time.Duration
+
+	// ProgressInterval is watch.changeLog.progressIntervalSeconds: how often a stream may report
+	// that it has passed changes it does not take. Zero sends no progress.
+	ProgressInterval time.Duration
 }
 
 // CallbacksConfig is the callbacks.* block as far as the server's queue and dispatcher need it. The

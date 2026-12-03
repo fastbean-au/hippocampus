@@ -133,6 +133,7 @@ func serverConfig(authMethod string) hippocampus.Config {
 
 		Watch: hippocampus.WatchConfig{
 			ChangeLogPollInterval: time.Duration(viper.GetInt("watch.changeLog.pollIntervalMillis")) * time.Millisecond,
+			ProgressInterval:      seconds("watch.changeLog.progressIntervalSeconds"),
 		},
 
 		Callbacks: hippocampus.CallbacksConfig{

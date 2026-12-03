@@ -6408,7 +6408,14 @@ type WatchEvent struct {
 	// watch.changeLog.enabled is off, where there is no log to resume from. Consecutive events need
 	// not have consecutive seqs - other watchers' kinds and groups, and rolled-back writes, take
 	// numbers too.
-	Seq           int64 `protobuf:"varint,8,opt,name=seq,proto3" json:"seq,omitempty"`
+	Seq int64 `protobuf:"varint,8,opt,name=seq,proto3" json:"seq,omitempty"`
+	// progress marks an event that reports no change: only that this stream has passed every change
+	// up to seq, including those its kinds and groups filtered out. Sent with the change log on, at
+	// most every watch.changeLog.progressIntervalSeconds and only when the stream's position has
+	// moved, so a client that watches rare kinds still holds a recent cursor - without one, the
+	// log's caps can remove the last seq it received and its next resume fails OUT_OF_RANGE though
+	// it missed nothing it wanted. kind is UNSPECIFIED and items empty; store seq as the cursor.
+	Progress      bool `protobuf:"varint,9,opt,name=progress,proto3" json:"progress,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6497,6 +6504,13 @@ func (x *WatchEvent) GetSeq() int64 {
 		return x.Seq
 	}
 	return 0
+}
+
+func (x *WatchEvent) GetProgress() bool {
+	if x != nil {
+		return x.Progress
+	}
+	return false
 }
 
 // DecayCurveRequest asks for the curve the configured decay algorithm produces for one significance
@@ -9043,7 +9057,7 @@ const file_hippocampus_proto_rawDesc = "" +
 	"\bevent_id\x18\x02 \x01(\tR\aeventId\x12\x14\n" +
 	"\x05group\x18\x03 \x01(\tR\x05group\x12\"\n" +
 	"\fsignificance\x18\x04 \x01(\x05R\fsignificance\x12\x14\n" +
-	"\x05bytes\x18\x05 \x01(\x03R\x05bytes\"\xb0\x02\n" +
+	"\x05bytes\x18\x05 \x01(\x03R\x05bytes\"\xcc\x02\n" +
 	"\n" +
 	"WatchEvent\x120\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1c.hippocampus.v1.CallbackKindR\x04kind\x121\n" +
@@ -9053,7 +9067,8 @@ const file_hippocampus_proto_rawDesc = "" +
 	"\x05items\x18\x05 \x03(\v2\x19.hippocampus.v1.WatchItemR\x05items\x121\n" +
 	"\x05cycle\x18\x06 \x01(\v2\x1b.hippocampus.v1.CycleReportR\x05cycle\x12\x18\n" +
 	"\adropped\x18\a \x01(\x03R\adropped\x12\x10\n" +
-	"\x03seq\x18\b \x01(\x03R\x03seq\"q\n" +
+	"\x03seq\x18\b \x01(\x03R\x03seq\x12\x1a\n" +
+	"\bprogress\x18\t \x01(\bR\bprogress\"q\n" +
 	"\x11DecayCurveRequest\x12\"\n" +
 	"\fsignificance\x18\x01 \x01(\x01R\fsignificance\x12 \n" +
 	"\fmax_age_days\x18\x02 \x01(\x01R\n" +

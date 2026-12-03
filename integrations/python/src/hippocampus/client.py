@@ -13,6 +13,8 @@ service, which is what lets a client be constructed per request if that suits th
 
 from __future__ import annotations
 
+import asyncio
+import time
 from typing import Any, AsyncIterator, Callable, Iterable, Iterator, List, Mapping, Optional, Sequence
 
 import grpc
@@ -1220,6 +1222,7 @@ class Hippocampus(_Surface):
         kinds: Sequence[int] = (),
         resume: bool = False,
         after_seq: int = 0,
+        follow: bool = False,
         timeout: Optional[float] = None,
     ) -> Iterator[pb.WatchEvent]:
         """Follow the store's changes as they commit, until the iterator is closed.
@@ -1232,30 +1235,87 @@ class Hippocampus(_Surface):
         fell behind and anything it mirrors wants re-reading. With it, each event carries `seq`, and
         `resume=True, after_seq=<the last seq received>` replays what came after it before going
         live (after_seq 0 replays everything the log holds); a cursor the log no longer holds raises
-        `errors.OutOfRange`, which means re-read and start again.
+        `errors.OutOfRange`, which means re-read and start again. An event with `progress` set
+        reports no change, only a newer `seq` to store as the cursor.
 
-        `timeout` is a deadline for the whole stream, and none by default - the client's per-call
+        `follow=True` keeps the iterator going across a dropped connection or a restarted instance:
+        it reconnects with a growing delay and resumes after the last seq it passed, so nothing is
+        missed or yielded twice. It needs the change log (`errors.FailedPrecondition` otherwise), and
+        still raises `errors.OutOfRange` - only a re-read recovers from that.
+
+        `timeout` is a deadline for each stream, and none by default - the client's per-call
         timeout would end a watch that is meant to run indefinitely. Ending the iteration cancels
         the call.
         """
 
-        call = self.stub.Watch(
-            pb.WatchRequest(kinds=list(kinds), resume=resume, after_seq=after_seq),
-            timeout=timeout,
-            metadata=self._metadata,
-        )
+        cursor = after_seq
+        delay = _WATCH_RECONNECT_DELAY
 
-        try:
-            for event in call:
-                yield event
-        except grpc.RpcError as error:
-            if error.code() == grpc.StatusCode.CANCELLED:
+        while True:
+            call = self.stub.Watch(
+                pb.WatchRequest(kinds=list(kinds), resume=resume, after_seq=cursor),
+                timeout=timeout,
+                metadata=self._metadata,
+            )
+
+            delivered = False
+
+            try:
+                if follow:
+                    cursor = _watch_start(call.initial_metadata(), call.done(), cursor)
+
+                for event in call:
+                    delivered = True
+                    cursor = max(cursor, event.seq)
+
+                    yield event
+            except grpc.RpcError as error:
+                if error.code() == grpc.StatusCode.CANCELLED:
+                    return
+
+                if not follow or error.code() not in _WATCH_RECONNECTABLE:
+                    raise errors.translate(error) from error
+            finally:
+                call.cancel()
+
+            if not follow:
                 return
 
-            raise errors.translate(error) from error
-        finally:
-            call.cancel()
+            if delivered:
+                delay = _WATCH_RECONNECT_DELAY
 
+            time.sleep(delay)
+
+            delay = min(delay * 2, _WATCH_RECONNECT_MAX_DELAY)
+            resume = True
+
+
+# The cursor header a Watch stream starts with when the service keeps a change log, and the bounds
+# on follow's backoff between reconnects (module values, so tests can shorten them).
+_WATCH_CURSOR_HEADER = "hippocampus-watch-seq"
+_WATCH_RECONNECT_DELAY = 1.0
+_WATCH_RECONNECT_MAX_DELAY = 30.0
+
+# The statuses follow reconnects after: a dropped connection or an instance shutting down, not a
+# refusal that would only be repeated.
+_WATCH_RECONNECTABLE = (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.ABORTED)
+
+
+def _watch_start(initial_metadata: Any, done: bool, cursor: int) -> int:
+    """Where a followed stream starts: its cursor header. A stream that ended before sending one
+    has failed, and its status is raised by the iteration that follows; one that is running without
+    it is a service keeping no change log, so there is nothing to resume from."""
+
+    for key, value in initial_metadata or ():
+        if key == _WATCH_CURSOR_HEADER:
+            return int(value)
+
+    if not done:
+        raise errors.FailedPrecondition(
+            "follow needs the service's change log (watch.changeLog.enabled), which it does not keep"
+        )
+
+    return cursor
 
 
 def _build_channel(
@@ -1378,26 +1438,51 @@ class AsyncHippocampus(_Surface):
         kinds: Sequence[int] = (),
         resume: bool = False,
         after_seq: int = 0,
+        follow: bool = False,
         timeout: Optional[float] = None,
     ) -> AsyncIterator[pb.WatchEvent]:
         """`Hippocampus.watch` for asyncio: iterate it with `async for` rather than awaiting it."""
 
-        call = self.stub.Watch(
-            pb.WatchRequest(kinds=list(kinds), resume=resume, after_seq=after_seq),
-            timeout=timeout,
-            metadata=self._metadata,
-        )
+        cursor = after_seq
+        delay = _WATCH_RECONNECT_DELAY
 
-        try:
-            async for event in call:
-                yield event
-        except grpc.RpcError as error:
-            if error.code() == grpc.StatusCode.CANCELLED:
+        while True:
+            call = self.stub.Watch(
+                pb.WatchRequest(kinds=list(kinds), resume=resume, after_seq=cursor),
+                timeout=timeout,
+                metadata=self._metadata,
+            )
+
+            delivered = False
+
+            try:
+                if follow:
+                    cursor = _watch_start(await call.initial_metadata(), call.done(), cursor)
+
+                async for event in call:
+                    delivered = True
+                    cursor = max(cursor, event.seq)
+
+                    yield event
+            except grpc.RpcError as error:
+                if error.code() == grpc.StatusCode.CANCELLED:
+                    return
+
+                if not follow or error.code() not in _WATCH_RECONNECTABLE:
+                    raise errors.translate(error) from error
+            finally:
+                call.cancel()
+
+            if not follow:
                 return
 
-            raise errors.translate(error) from error
-        finally:
-            call.cancel()
+            if delivered:
+                delay = _WATCH_RECONNECT_DELAY
+
+            await asyncio.sleep(delay)
+
+            delay = min(delay * 2, _WATCH_RECONNECT_MAX_DELAY)
+            resume = True
 
 
 def connect_async(address: str, **kwargs: Any) -> AsyncHippocampus:

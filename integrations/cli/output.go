@@ -34,8 +34,14 @@ func (r *renderer) render(msg proto.Message) error {
 }
 
 // renderWatchEvent writes one Watch event. JSON is one compact object per line, so a script can
-// read the stream a line at a time; text is one line per event.
+// read the stream a line at a time; text is one line per event. A progress event reports no change,
+// so text leaves it out, while JSON keeps it for a script that stores the cursor.
 func (r *renderer) renderWatchEvent(event *contract.WatchEvent) error {
+	if event.GetProgress() && !r.json {
+
+		return nil
+	}
+
 	if r.json {
 		data, err := protojson.Marshal(event)
 		if err != nil {

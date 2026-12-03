@@ -1550,6 +1550,14 @@ message WatchEvent {
 	// not have consecutive seqs - other watchers' kinds and groups, and rolled-back writes, take
 	// numbers too.
 	int64                                  seq                       = 8;
+
+	// progress marks an event that reports no change: only that this stream has passed every change
+	// up to seq, including those its kinds and groups filtered out. Sent with the change log on, at
+	// most every watch.changeLog.progressIntervalSeconds and only when the stream's position has
+	// moved, so a client that watches rare kinds still holds a recent cursor - without one, the
+	// log's caps can remove the last seq it received and its next resume fails OUT_OF_RANGE though
+	// it missed nothing it wanted. kind is UNSPECIFIED and items empty; store seq as the cursor.
+	bool                                   progress                  = 9;
 }
 
 // DecayCurveRequest asks for the curve the configured decay algorithm produces for one significance

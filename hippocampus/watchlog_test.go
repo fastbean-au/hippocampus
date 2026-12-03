@@ -37,7 +37,7 @@ func changeLogServer(t *testing.T, policy db.ChangeLogPolicy) (*Server, *db.DB) 
 func changeLogPeer(t *testing.T, store db.Store) *Server {
 	t.Helper()
 
-	s := &Server{db: store, changeLogPoll: 5 * time.Millisecond}
+	s := &Server{db: store, changeLogPoll: 5 * time.Millisecond, watchProgress: 10 * time.Millisecond}
 	s.startWatch()
 
 	t.Cleanup(s.stopChangeReader)
@@ -461,4 +461,84 @@ func TestTheCycleTrimsTheChangeLog(t *testing.T) {
 	createMemories(t, plain.db, "m", 1)
 
 	plain.pruneChangeLog(ctx)
+}
+
+// TestAQuietStreamReportsProgress: a stream whose kinds never happen still moves its cursor past
+// the changes it filtered out, so the caps cannot leave it holding one the log has removed.
+func TestAQuietStreamReportsProgress(t *testing.T) {
+	t.Parallel()
+
+	s, store := changeLogServer(t, db.ChangeLogPolicy{})
+
+	w := startWatching(t, s, context.Background(), &contract.WatchRequest{
+		Kinds: []contract.CallbackKind{contract.CallbackKind_CALLBACK_KIND_SLEEP_COMPLETED},
+	})
+
+	createMemories(t, store, "m", 3)
+
+	head, err := store.ChangeLogHead(context.Background())
+	if err != nil {
+		t.Fatalf("ChangeLogHead: %s", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+
+	for {
+		event := w.next(t)
+
+		if !event.GetProgress() || event.GetKind() != contract.CallbackKind_CALLBACK_KIND_UNSPECIFIED || len(event.GetItems()) != 0 {
+			t.Fatalf("the stream sent %v, want only progress", event)
+		}
+
+		if event.GetSeq() == head {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("progress never reached the head %d (at %d)", head, event.GetSeq())
+		}
+	}
+
+	// The position has not moved since, so nothing more is reported.
+	time.Sleep(50 * time.Millisecond)
+
+	w.none(t)
+}
+
+// TestProgressWaitsForTheBuffer: a stream with changes still to send, or ones it dropped, reports
+// no progress - the cursor would pass changes it has not sent.
+func TestProgressWaitsForTheBuffer(t *testing.T) {
+	t.Parallel()
+
+	reader := &changeReader{}
+	reader.published.Store(10)
+
+	s := &Server{changes: reader}
+
+	w := &watcher{kinds: watchKinds, events: make(chan *contract.WatchEvent, 1)}
+	cursor := &watchCursor{seq: 4}
+
+	w.events <- &contract.WatchEvent{Seq: 9}
+
+	if _, ok := s.progressFor(w, cursor); ok {
+		t.Error("progress was reported past a buffered change")
+	}
+
+	<-w.events
+	w.dropped.Store(1)
+
+	if _, ok := s.progressFor(w, cursor); ok {
+		t.Error("progress was reported past a dropped change")
+	}
+
+	w.dropped.Store(0)
+
+	event, ok := s.progressFor(w, cursor)
+	if !ok || event.GetSeq() != 10 || cursor.seq != 10 {
+		t.Errorf("an idle stream reported %v and moved its cursor to %d, want progress to 10", event, cursor.seq)
+	}
+
+	if _, ok := s.progressFor(w, cursor); ok {
+		t.Error("progress was reported again with the position unmoved")
+	}
 }

@@ -70,6 +70,11 @@ by a `repository_dispatch`, so each states for itself which service version it w
   MySQL ones do not work with only the image swapped: MariaDB 11 no longer ships the `mysqladmin`
   their health checks call. The overlay builds on `overlays/mysql` and patches only the image and
   those checks. See [the Kubernetes manifests](deploy/k8s/README.md).
+- **A watcher can follow across reconnects.** With the change log on, a stream reports `progress`
+  every `watch.changeLog.progressIntervalSeconds` (default 30), so a client watching rare kinds keeps
+  a cursor the log still holds. `hippo watch --follow` and the Python client's `watch(follow=True)`
+  reconnect after a dropped connection and resume where they left off. See [Watching for
+  changes](docs/api.md#watching-for-changes).
 
 ## [0.55.1] - 2026-12-02
 
