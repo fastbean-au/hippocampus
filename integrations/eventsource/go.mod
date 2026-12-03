@@ -3,7 +3,7 @@ module github.com/fastbean-au/hippocampus/integrations/eventsource
 go 1.27.4
 
 require (
-	github.com/eclipse/paho.mqtt.golang v1.5.1
+	github.com/eclipse/paho.mqtt.golang v1.5.2
 	github.com/fastbean-au/hippocampus v0.0.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/nats-io/nats-server/v2 v2.15.3

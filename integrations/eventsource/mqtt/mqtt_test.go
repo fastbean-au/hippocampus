@@ -137,6 +137,7 @@ func (c *fakeClient) SubscribeMultiple(filters map[string]byte, callback pahomqt
 
 func (c *fakeClient) Unsubscribe(topics ...string) pahomqtt.Token             { return &fakeToken{} }
 func (c *fakeClient) AddRoute(topic string, callback pahomqtt.MessageHandler) {}
+func (c *fakeClient) DeleteRoute(topic string)                                {}
 func (c *fakeClient) OptionsReader() pahomqtt.ClientOptionsReader {
 	return pahomqtt.ClientOptionsReader{}
 }
