@@ -63,6 +63,15 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+### Fixed
+
+- **An unreachable OpenSearch is reported as one.** Search against a stopped cluster now fails
+  `Unavailable` in every mode, where keyword search answered `Internal` and semantic or hybrid
+  search said the index had no vector field and advised a reindex. A service that started while
+  the cluster was down also stops indexing new memories without their vectors, and serves
+  semantic search as soon as the cluster is back rather than after the next write. See
+  [Troubleshooting](docs/troubleshooting.md).
+
 ## [0.56.1] - 2026-12-03
 
 ### Security

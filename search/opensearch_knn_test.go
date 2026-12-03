@@ -62,9 +62,9 @@ func TestOpenSearchIntegration_CheckVectorField(t *testing.T) {
 
 	withVector := openIntegrationIndex(t, fmt.Sprintf("hippocampus-test-knn-%d", time.Now().UnixNano()), 4)
 
-	withVector.checkVectorField(ctx)
+	_ = withVector.checkVectorField(ctx)
 
-	if !withVector.vectorReady.Load() {
+	if withVector.vectorState.Load() != vectorPresent {
 		t.Error("an index created with a dimension must report its vector field")
 	}
 
@@ -73,13 +73,13 @@ func TestOpenSearchIntegration_CheckVectorField(t *testing.T) {
 	_ = openIntegrationIndex(t, name, 0)
 	upgraded := openIntegrationIndex(t, name, 4)
 
-	if upgraded.vectorReady.Load() {
+	if upgraded.vectorState.Load() == vectorPresent {
 		t.Error("an index created without a vector field must not report one after a dimension is configured")
 	}
 
-	upgraded.checkVectorField(ctx)
+	_ = upgraded.checkVectorField(ctx)
 
-	if upgraded.vectorReady.Load() {
+	if upgraded.vectorState.Load() == vectorPresent {
 		t.Error("checkVectorField must find no vector field on the pre-existing index")
 	}
 }

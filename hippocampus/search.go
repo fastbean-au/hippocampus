@@ -2,6 +2,7 @@ package hippocampus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	log "github.com/sirupsen/logrus"
@@ -98,7 +99,7 @@ func (s *Server) SearchMemories(ctx context.Context, in *contract.SearchMemories
 	// truncates back to the window afterwards.
 	hits, err := s.searchHits(ctx, in, s.ranking.candidateLimit(window))
 	if err != nil {
-		return &res, mapError(err)
+		return &res, mapError(searchError(err))
 	}
 
 	if len(hits) == 0 {
@@ -173,6 +174,40 @@ func (s *Server) SearchMemories(ctx context.Context, in *contract.SearchMemories
 	res.TotalCount = int32(len(ms))
 
 	return &res, nil
+}
+
+// noVectorIndexMessage is the refusal for a semantic query the index cannot answer, whether the
+// backend says so up front (SupportsVectors) or finds it out at query time (ErrSemanticUnavailable).
+const noVectorIndexMessage = "semantic search is not available: this search backend has no vector index (it requires opensearch.enabled, and an index built with the vector field - run --backfill-search --reindex if OpenSearch was enabled before the embedding model)"
+
+// searchError gives the search package's two sentinel failures their own codes before mapError
+// masks everything it does not recognise as Internal (TODO-3 item 212).
+//
+//   - search.ErrUnavailable -> Unavailable. The cluster could not be reached: an outage, which a
+//     caller should retry, not a fault, which it should report. The detail stays in the log.
+//   - search.ErrSemanticUnavailable -> FailedPrecondition, with the reindex advice. The index was
+//     read and lacks the vector field, which only a rebuild fixes.
+//
+// A cancelled or expired request is left to mapError, even when it surfaced as a failed dial: the
+// caller gave up, and Unavailable would tell it the index was down.
+func searchError(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+
+	switch {
+
+	case errors.Is(err, search.ErrUnavailable):
+		log.Warnf("search failed, the index is unreachable: %s", err.Error())
+
+		return status.Error(codes.Unavailable, "content search is unavailable: the search index could not be reached")
+
+	case errors.Is(err, search.ErrSemanticUnavailable):
+		return status.Error(codes.FailedPrecondition, noVectorIndexMessage)
+
+	}
+
+	return err
 }
 
 // searchHits runs the request's search mode against the index and returns the ranked hits.
@@ -260,12 +295,11 @@ func (s *Server) embedQuery(ctx context.Context, text string) ([]float32, error)
 
 	if !embedder.Enabled() {
 		return nil, status.Error(codes.FailedPrecondition,
-			"semantic search is not available: no embedding model is configured (ollama.embedding.enabled)")
+			"semantic search is not available: no embedding model is configured (llm.embedding.enabled)")
 	}
 
 	if !s.searchIdx().SupportsVectors() {
-		return nil, status.Error(codes.FailedPrecondition,
-			"semantic search is not available: this search backend has no vector index (it requires opensearch.enabled, and an index built with the vector field - run --backfill-search --reindex if OpenSearch was enabled before the embedding model)")
+		return nil, status.Error(codes.FailedPrecondition, noVectorIndexMessage)
 	}
 
 	vectors, err := embedder.Embed(ctx, []string{text})

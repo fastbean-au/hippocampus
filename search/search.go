@@ -72,6 +72,12 @@ func DocFromMemory(in types.Memory) Doc {
 // getting this one has search, just not by meaning.
 var ErrSemanticUnavailable = errors.New("semantic search is not available on this backend (it requires opensearch.enabled and an embedding model)")
 
+// ErrUnavailable is returned by Search when the index could not be reached at all - a stopped or
+// unroutable cluster, as distinct from one that answered with an error. It is an outage rather than
+// a fault or a missing capability, so the RPC layer reports it as Unavailable, the code a client
+// treats as worth retrying.
+var ErrUnavailable = errors.New("the search index could not be reached")
+
 // Query carries the parameters of one content search. EventId and Group restrict matches when
 // non-empty.
 //

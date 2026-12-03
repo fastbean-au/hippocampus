@@ -44,6 +44,10 @@ type fakeIndex struct {
 	supportsVectors bool
 	queries         []search.Query
 
+	// vectorSearchErr fails only the queries carrying a vector, as a live index that turns out to
+	// lack the k-NN field does once its mapping has been read.
+	vectorSearchErr error
+
 	calls []string
 	docs  []search.Doc
 
@@ -115,6 +119,10 @@ func (f *fakeIndex) Search(ctx context.Context, query search.Query) ([]search.Hi
 	f.calls = append(f.calls, "search:"+query.Text)
 	f.searchLimit = query.Limit
 	f.queries = append(f.queries, query)
+
+	if len(query.Vector) > 0 && f.vectorSearchErr != nil {
+		return nil, f.vectorSearchErr
+	}
 
 	if f.searchHits != nil {
 		return f.searchHits, f.searchErr

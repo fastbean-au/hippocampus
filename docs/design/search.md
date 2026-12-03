@@ -134,7 +134,15 @@ no-op in place, logged at startup and surfaced as `FailedPrecondition`.
   (so every write-through goes through `Server.indexMemory`, including the reconcile sweep, which
   is why that sweep now re-embeds and is much more expensive); `index.knn` is a **static** setting,
   so an index predating semantic search cannot gain the field in place (`checkVectorField` detects
-  it at startup and names `--backfill-search --reindex` as the fix); and the k-NN dimension is
+  it and names `--backfill-search --reindex` as the fix). Whether the field is there has three
+  answers, not two: a mapping not yet read (the cluster was down at startup) is *unknown*, which
+  `SupportsVectors` treats as able. Treating it as absent refused every semantic search with the
+  reindex advice and stopped the write path embedding, so memories stored during an outage lost
+  their vectors for good (TODO-3 item 212). `Search` re-runs `ensureIndex` itself rather than
+  waiting for a write, `apply` drops a vector once the field is known absent (the mapping is
+  dynamic, so it would otherwise become an unusable float field), and a cluster that cannot be
+  dialled is `search.ErrUnavailable`, which the RPC layer reports as `Unavailable` rather than a
+  masked `Internal`; and the k-NN dimension is
   fixed at index creation, so `llm.embedding.dimensions` is validated in `embed/ollama.go`
   against what the model actually returns. `WhoAmI` reports `search_modes` so clients feature-detect
   rather than probe-and-fail.

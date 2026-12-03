@@ -49,9 +49,9 @@ func TestCheckVectorField_PresentOnAFreshIndex(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	idx.checkVectorField(ctx)
+	_ = idx.checkVectorField(ctx)
 
-	if !idx.vectorReady.Load() {
+	if idx.vectorState.Load() != vectorPresent {
 		t.Error("expected a freshly created index to carry the vector field")
 	}
 
@@ -85,9 +85,9 @@ func TestCheckVectorField_AbsentOnAPreSemanticIndex(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	idx.checkVectorField(ctx)
+	_ = idx.checkVectorField(ctx)
 
-	if idx.vectorReady.Load() {
+	if idx.vectorState.Load() == vectorPresent {
 		t.Error("expected an index predating semantic search to report no vector field")
 	}
 
@@ -106,7 +106,7 @@ func TestCheckVectorField_UnreadableMappingNeverFailsStartup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	idx.checkVectorField(ctx)
+	_ = idx.checkVectorField(ctx)
 
 	// No panic and no failure: the probe simply leaves the previous answer in place.
 }
@@ -121,9 +121,9 @@ func TestCheckVectorField_DeletedIndexLeavesTheAnswerAlone(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	idx.checkVectorField(ctx)
+	_ = idx.checkVectorField(ctx)
 
-	if !idx.vectorReady.Load() {
+	if idx.vectorState.Load() != vectorPresent {
 		t.Fatal("expected the fresh index to report the vector field")
 	}
 
@@ -131,9 +131,9 @@ func TestCheckVectorField_DeletedIndexLeavesTheAnswerAlone(t *testing.T) {
 		t.Fatalf("Indices.Delete: %s", err)
 	}
 
-	idx.checkVectorField(ctx)
+	_ = idx.checkVectorField(ctx)
 
-	if !idx.vectorReady.Load() {
+	if idx.vectorState.Load() != vectorPresent {
 		t.Error("expected a failed probe to leave the previous answer in place, not disable vectors")
 	}
 }

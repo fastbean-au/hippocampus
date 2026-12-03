@@ -231,7 +231,7 @@ func (o *Ollama) embedBatch(ctx context.Context, texts []string) ([]Vector, erro
 
 		if o.dimensions > 0 && len(values) != o.dimensions {
 			return nil, fmt.Errorf(
-				"model '%s' produced %d-dimension vectors but %d is configured: set ollama.embedding.dimensions to match the model, and rebuild the index (--backfill-search --reindex) since its vector width is fixed at creation",
+				"model '%s' produced %d-dimension vectors but %d is configured: set llm.embedding.dimensions to match the model, and rebuild the index (--backfill-search --reindex) since its vector width is fixed at creation",
 				o.model,
 				len(values),
 				o.dimensions,

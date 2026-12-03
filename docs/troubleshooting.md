@@ -40,6 +40,7 @@ Two tools answer most questions before this page is needed:
 | HTTP `413` | A gateway body over `gateway.maxRequestBytes`, which defaults to twice the gRPC limit. |
 | `AlreadyExists`, `a record with that id already exists` | A create used an id the store already holds. `ImportBatch` is the upsert. |
 | `Aborted`, `write conflict, retry the request` | Two writes raced on a server driver. Retrying is safe. |
+| `Unavailable`, `content search is unavailable: the search index could not be reached` | OpenSearch is down or unreachable. Keyword, semantic and hybrid search all fail this way until it is back; nothing else is affected, and writes made meanwhile are indexed by the next reconcile sweep. Start the cluster and retry. Do not reindex. |
 | `Internal`, `internal error` | Something failed inside the service. The log line `internal error handling request: …` carries the cause; the response deliberately does not. |
 
 ## A feature answers `FailedPrecondition`
@@ -47,6 +48,7 @@ Two tools answer most questions before this page is needed:
 | Message | Cause and fix |
 | :------ | :------------ |
 | `content search is not available on this instance: …` | `search.contentIndex.enabled` turned the store's own index off and no OpenSearch is configured. Turn either on. |
+| `semantic search is not available: this search backend has no vector index …` | The OpenSearch index was read and has no k-NN field, because it was created before the embedding model was configured. The field cannot be added in place: rebuild with `--backfill-search --reindex`. A cluster that is merely down reports `Unavailable` instead. |
 | `consolidation is disabled on this instance` | `Sleep`, `PreviewConsolidation` or `ExplainConsolidation` on a replica. Ask the consolidating instance. |
 | `no object store is configured (set archive.directory or s3.bucket)` | `Export` or `Import` with no object store. Set one of the two. |
 | `no transfer target is configured (transfer.targetAddress)` | `Transfer` needs a target instance. |

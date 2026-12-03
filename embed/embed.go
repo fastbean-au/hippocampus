@@ -21,7 +21,7 @@ import (
 )
 
 // ErrDisabled is returned by Embed when no embedder is configured.
-var ErrDisabled = errors.New("embedding is not enabled (ollama.embedding.enabled is false)")
+var ErrDisabled = errors.New("embedding is not enabled (llm.embedding.enabled is false)")
 
 // Vector is one embedding: a dense vector of float32.
 //

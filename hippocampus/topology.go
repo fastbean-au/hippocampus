@@ -399,7 +399,7 @@ func topologyFromConfig(cfg Config, version string) Topology {
 //
 // Disabled optional components are included, with status DISABLED and an attribute naming the key
 // that turns them on. That is deliberate: "why is semantic search returning nothing" is answered by
-// a greyed Embedder node reading "disabled (ollama.embedding.enabled)", and by nothing else the
+// a greyed Embedder node reading "disabled (llm.embedding.enabled)", and by nothing else the
 // service says. A client is expected to let them be hidden, not to be handed a picture with the
 // answer left out.
 func (s *Server) buildTopologySpecs(d Deployment) ([]topologyNodeSpec, []topologyEdgeSpec) {

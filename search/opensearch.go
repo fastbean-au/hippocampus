@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	opensearch "github.com/opensearch-project/opensearch-go/v4"
 	"github.com/opensearch-project/opensearch-go/v4/opensearchapi"
+	"github.com/opensearch-project/opensearch-go/v4/opensearchtransport"
 	log "github.com/sirupsen/logrus"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -306,12 +308,25 @@ type OpenSearch struct {
 	// vectorDimension is the configured embedding dimension; 0 means no vector field.
 	vectorDimension int
 
-	// vectorReady records that the live index actually carries the vector field. It is distinct
+	// vectorState records whether the live index actually carries the vector field. It is distinct
 	// from vectorDimension being set, because an index created before semantic search was enabled
 	// has no vector field and cannot gain one in place - so configuration alone does not make
-	// k-NN queries answerable. Semantic search is refused until a --reindex rebuilds the index.
-	vectorReady atomic.Bool
+	// k-NN queries answerable. Semantic search is refused once the field is known to be absent,
+	// until a --reindex rebuilds the index.
+	//
+	// It has three values rather than two because "not yet read" is not "absent" (TODO-3 item 212).
+	// A service that starts while its cluster is down has never seen the mapping; reporting that as
+	// absent refused every semantic search with advice to rebuild the index, and stopped the write
+	// path embedding new memories, which were then indexed without a vector for good.
+	vectorState atomic.Int32
 }
+
+// The values of OpenSearch.vectorState. Unknown is the zero value: nothing has been read yet.
+const (
+	vectorUnknown int32 = iota
+	vectorPresent
+	vectorAbsent
+)
 
 // NewOpenSearch builds the client, best-effort creates the index, and starts the worker. It
 // fails only on unusable configuration (e.g. a malformed address): an unreachable cluster logs a
@@ -429,8 +444,9 @@ func (o *OpenSearch) ensureIndex(ctx context.Context) error {
 		o.indexReady.Store(true)
 
 		// The vector field is the one thing that cannot be added to an existing index, so an index
-		// that predates semantic search has to be detected rather than patched.
-		o.checkVectorField(ctx)
+		// that predates semantic search has to be detected rather than patched. A failure to read
+		// the mapping leaves the state unknown, and a vector query reads it again.
+		_ = o.checkVectorField(ctx)
 
 		return nil
 	}
@@ -449,7 +465,10 @@ func (o *OpenSearch) ensureIndex(ctx context.Context) error {
 	log.Infof("created opensearch index '%s'", o.index)
 
 	o.indexReady.Store(true)
-	o.vectorReady.Store(o.vectorDimension > 0)
+
+	if o.vectorDimension > 0 {
+		o.vectorState.Store(vectorPresent)
+	}
 
 	return nil
 }
@@ -472,30 +491,35 @@ func (o *OpenSearch) mapping() string {
 // not sufficient to answer a vector query. Discovering that at query time would mean a cluster
 // error per search; discovering it here means one clear log line at startup naming the fix.
 //
-// It never fails startup. A cluster that is unreachable or slow at boot must not stop the service,
-// and the same check runs again on the next ensureIndex.
-func (o *OpenSearch) checkVectorField(ctx context.Context) {
+// It never fails startup. A cluster that is unreachable or slow at boot must not stop the service:
+// a failure to read the mapping leaves the state unknown and is returned, and the check runs again
+// on the next ensureIndex or vector query.
+func (o *OpenSearch) checkVectorField(ctx context.Context) error {
 	if o.vectorDimension <= 0 {
-		return
+		return nil
 	}
 
 	resp, err := o.client.Indices.Mapping.Get(ctx, &opensearchapi.MappingGetReq{Indices: []string{o.index}})
 	if err != nil {
 		log.Warnf("could not read the mapping of index '%s' to check for the vector field: %s", o.index, err.Error())
 
-		return
+		return fmt.Errorf("failed to read the mapping of index '%s': %w", o.index, err)
 	}
 
 	mapping, ok := resp.GetIndices()[o.index]
 	if !ok {
 		log.Warnf("opensearch returned no mapping for index '%s'", o.index)
 
-		return
+		return fmt.Errorf("opensearch returned no mapping for index '%s'", o.index)
 	}
 
 	present := mappingHasVectorField(mapping.Mappings)
 
-	o.vectorReady.Store(present)
+	if present {
+		o.vectorState.Store(vectorPresent)
+	} else {
+		o.vectorState.Store(vectorAbsent)
+	}
 
 	if !present {
 		log.Warnf(
@@ -503,6 +527,8 @@ func (o *OpenSearch) checkVectorField(ctx context.Context) {
 			o.index,
 		)
 	}
+
+	return nil
 }
 
 // mappingHasVectorField reports whether an index's mapping JSON describes a knn_vector "vector"
@@ -638,6 +664,13 @@ func (o *OpenSearch) apply(ctx context.Context, v op) error {
 	switch v.kind {
 
 	case opIndex:
+		// The write path embeds while the vector state is still unknown, so a document can arrive
+		// carrying a vector for an index that turns out to lack the k-NN field. The mapping is
+		// dynamic, so writing it would add a plain float field that no query can use; drop it.
+		if o.vectorState.Load() == vectorAbsent {
+			v.doc.Vector = nil
+		}
+
 		body, err := json.Marshal(v.doc)
 		if err != nil {
 			tel.indexed.Add(ctx, 1, metric.WithAttributes(attribute.Bool("success", false)))
@@ -922,10 +955,27 @@ func (o *OpenSearch) RecreateIndex(ctx context.Context) error {
 func (o *OpenSearch) Search(ctx context.Context, query Query) ([]Hit, error) {
 	log.Trace("func() search.Search")
 
+	// Only the write path used to bootstrap the index, so a service whose cluster was down at
+	// startup never learned the mapping until something was written. A search makes the attempt
+	// too. A cluster that cannot be reached fails the search here as an outage; any other failure
+	// (a credential allowed to search but not to put a mapping, say) is left for the search itself
+	// to succeed or report, since it used to be served regardless.
+	if !o.indexReady.Load() {
+		if err := o.ensureIndex(ctx); err != nil {
+			if unreachable(err) {
+				return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+			}
+
+			log.Warnf("opensearch index not ready before a search (searching anyway): %s", err.Error())
+		}
+	}
+
 	// A vector query needs the field to actually exist on the live index, which configuration alone
 	// does not guarantee - see checkVectorField.
-	if len(query.Vector) > 0 && !o.vectorReady.Load() {
-		return nil, ErrSemanticUnavailable
+	if len(query.Vector) > 0 {
+		if err := o.requireVectorField(ctx); err != nil {
+			return nil, err
+		}
 	}
 
 	// Build the whole request as a map and marshal it once, so query.Text, EventId, and Group are
@@ -996,6 +1046,10 @@ func (o *OpenSearch) Search(ctx context.Context, query Query) ([]Hit, error) {
 	if err != nil {
 		log.Errorf("opensearch query failed: %s", err.Error())
 
+		if unreachable(err) {
+			return nil, fmt.Errorf("search failed: %w: %w", ErrUnavailable, err)
+		}
+
 		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
@@ -1043,10 +1097,44 @@ func (o *OpenSearch) searchQuery(query Query, filters []any) map[string]any {
 	return map[string]any{"bool": boolQuery}
 }
 
+// requireVectorField answers whether a vector query can run: nil when the live index carries the
+// field, ErrSemanticUnavailable when its mapping was read and does not, and - when the mapping has
+// not been read yet - the result of reading it now.
+func (o *OpenSearch) requireVectorField(ctx context.Context) error {
+	if o.vectorState.Load() == vectorUnknown {
+		if err := o.checkVectorField(ctx); err != nil {
+			if unreachable(err) {
+				return fmt.Errorf("%w: %w", ErrUnavailable, err)
+			}
+
+			return err
+		}
+	}
+
+	if o.vectorState.Load() != vectorPresent {
+		return ErrSemanticUnavailable
+	}
+
+	return nil
+}
+
 // SupportsVectors reports whether this index can answer a semantic query: a dimension is configured
-// AND the live index actually carries the vector field.
+// AND the live index is not known to lack the vector field. A mapping not yet read counts as able:
+// the query then finds out (requireVectorField), and the write path keeps embedding meanwhile, so
+// a memory stored while the cluster is down is not indexed without its vector for good.
 func (o *OpenSearch) SupportsVectors() bool {
-	return o.vectorDimension > 0 && o.vectorReady.Load()
+	return o.vectorDimension > 0 && o.vectorState.Load() != vectorAbsent
+}
+
+// unreachable reports whether err means the cluster could not be reached at all, as distinct from
+// one that answered with an error: a refused or failed dial, an unresolvable name, or the client
+// having no live connection left to try. Only these become ErrUnavailable; an answer, however
+// unwelcome, is a cluster to look at rather than an outage to wait out.
+func unreachable(err error) bool {
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+
+	return errors.As(err, &opErr) || errors.As(err, &dnsErr) || errors.Is(err, opensearchtransport.ErrNoConnections)
 }
 
 func (o *OpenSearch) Enabled() bool {

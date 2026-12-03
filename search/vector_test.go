@@ -69,12 +69,23 @@ func TestOpenSearchMappingIncludesVectorsOnlyWhenConfigured(t *testing.T) {
 }
 
 // Configuration alone does not make k-NN answerable: an index created before semantic search was
-// enabled has no vector field and cannot gain one in place.
-func TestOpenSearchRefusesVectorQueryUntilTheIndexHasTheField(t *testing.T) {
+// enabled has no vector field and cannot gain one in place. But only a mapping that was read and
+// lacks the field says so - one not yet read is unknown, and counts as able (TODO-3 item 212), so
+// the query goes and finds out rather than being refused with advice to rebuild the index.
+func TestOpenSearchRefusesVectorQueryOnlyWhenTheFieldIsKnownAbsent(t *testing.T) {
+	// indexReady, so Search goes straight to the vector check rather than bootstrapping the index
+	// through a client this test does not have.
 	idx := &OpenSearch{vectorDimension: 768}
+	idx.indexReady.Store(true)
+
+	if !idx.SupportsVectors() {
+		t.Error("SupportsVectors is false before the mapping was read; unknown is not absent")
+	}
+
+	idx.vectorState.Store(vectorAbsent)
 
 	if idx.SupportsVectors() {
-		t.Error("SupportsVectors is true before the index was confirmed to carry the field")
+		t.Error("SupportsVectors is true for an index known to lack the field")
 	}
 
 	_, err := idx.Search(context.Background(), Query{Text: "anything", Vector: []float32{0.1}})
@@ -82,10 +93,15 @@ func TestOpenSearchRefusesVectorQueryUntilTheIndexHasTheField(t *testing.T) {
 		t.Errorf("got %v, want ErrSemanticUnavailable", err)
 	}
 
-	idx.vectorReady.Store(true)
+	idx.vectorState.Store(vectorPresent)
 
 	if !idx.SupportsVectors() {
 		t.Error("SupportsVectors is false after the index was confirmed to carry the field")
+	}
+
+	// No dimension configured is no vector index, whatever the mapping says.
+	if (&OpenSearch{}).SupportsVectors() {
+		t.Error("SupportsVectors is true with no dimension configured")
 	}
 }
 

@@ -3,6 +3,7 @@ package hippocampus
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/fastbean-au/hippocampus/contract"
 	"github.com/fastbean-au/hippocampus/db"
 	"github.com/fastbean-au/hippocampus/embed"
+	"github.com/fastbean-au/hippocampus/search"
 )
 
 // fakeEmbedder is an embed.Embedder returning fixed vectors, so the semantic paths can be driven
@@ -181,7 +183,7 @@ func TestSearchMemories_SemanticRefusalsAreSpecific(t *testing.T) {
 			name:            "no embedder",
 			embedderEnabled: false,
 			supportsVectors: true,
-			wantSubstring:   "no embedding model is configured",
+			wantSubstring:   "no embedding model is configured (llm.embedding.enabled)",
 		},
 		{
 			name:            "no vector index",
@@ -232,6 +234,65 @@ func TestSearchMemories_EmbedderFailureIsUnavailable(t *testing.T) {
 
 	if status.Code(err) != codes.Unavailable {
 		t.Errorf("got %v, want Unavailable", err)
+	}
+}
+
+// An unreachable search cluster is an outage, not a bug (TODO-3 item 212): every mode must report
+// Unavailable, naming the index, rather than the masked Internal "internal error" that left a
+// caller unable to tell the two apart.
+func TestSearchMemories_UnreachableIndexIsUnavailable(t *testing.T) {
+	t.Parallel()
+
+	modes := []contract.SearchMode{
+		contract.SearchMode_SEARCH_MODE_KEYWORD,
+		contract.SearchMode_SEARCH_MODE_SEMANTIC,
+		contract.SearchMode_SEARCH_MODE_HYBRID,
+	}
+
+	for _, mode := range modes {
+		t.Run(mode.String(), func(t *testing.T) {
+			t.Parallel()
+
+			unreachable := fmt.Errorf("search failed: %w", search.ErrUnavailable)
+			idx := &fakeIndex{enabled: true, supportsVectors: true, searchErr: unreachable}
+
+			s := newSemanticTestServer(t, idx, &fakeEmbedder{enabled: true})
+
+			_, err := s.SearchMemories(context.Background(), &contract.SearchMemoriesRequest{Query: "hello", Mode: mode})
+
+			if got := status.Code(err); got != codes.Unavailable {
+				t.Fatalf("got %v, want Unavailable", err)
+			}
+
+			if !strings.Contains(err.Error(), "search index") {
+				t.Errorf("error %q does not say it is the search index that could not be reached", err)
+			}
+		})
+	}
+}
+
+// A vector query can now reach the index before the service knows whether its mapping carries the
+// field (item 212: unknown is no longer reported as absent). When the index then finds the field
+// missing, that is still the misconfiguration the reindex advice is for - FailedPrecondition, not
+// a masked Internal.
+func TestSearchMemories_IndexFoundWithoutTheVectorFieldIsFailedPrecondition(t *testing.T) {
+	t.Parallel()
+
+	idx := &fakeIndex{enabled: true, supportsVectors: true, vectorSearchErr: search.ErrSemanticUnavailable}
+
+	s := newSemanticTestServer(t, idx, &fakeEmbedder{enabled: true})
+
+	_, err := s.SearchMemories(context.Background(), &contract.SearchMemoriesRequest{
+		Query: "hello",
+		Mode:  contract.SearchMode_SEARCH_MODE_HYBRID,
+	})
+
+	if got := status.Code(err); got != codes.FailedPrecondition {
+		t.Fatalf("got %v, want FailedPrecondition", err)
+	}
+
+	if !strings.Contains(err.Error(), "--reindex") {
+		t.Errorf("error %q does not name the fix", err)
 	}
 }
 
