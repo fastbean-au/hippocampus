@@ -60,7 +60,7 @@ services:
       HIPPOCAMPUS_LLM_APIKEY: "${HIPPOCAMPUS_LLM_APIKEY:-}"
 
   postgres:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: hippocampus
       POSTGRES_PASSWORD: hippocampus
@@ -78,7 +78,7 @@ services:
       retries: 12
 
   opensearch:
-    image: opensearchproject/opensearch:3.10.0
+    image: opensearchproject/opensearch:3.10.1
     environment:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: "true"
