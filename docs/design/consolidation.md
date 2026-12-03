@@ -326,7 +326,11 @@ from viper once in `New()`. `sleep.go` holds the core consolidation logic:
   movement was rejected as traffic that says nothing. `hippo watch --follow` and Python
   `watch(follow=True)` reconnect on `UNAVAILABLE` or `ABORTED` with a doubling delay to 30 s,
   taking the start cursor from the response header and advancing it on every event, progress
-  included; any other status, `OUT_OF_RANGE` above all, ends the watch.
+  included; any other status, `OUT_OF_RANGE` above all, ends the watch. (9) **Checked across real
+  processes** (item 210): `scripts/feed-check.sh` runs a consolidator and a replica as two service
+  processes on one PostgreSQL, MySQL or MariaDB store and follows the replica through its own
+  restart and an evicting cycle; CI runs it per dialect, because `TestAnyInstanceServesTheWholeFeed`
+  shares one `*db.DB` between its two servers and so cannot show the feed crossing a process.
 
 **No "never forget".** A pinned flag exempting a memory from
 consolidation and eviction was considered and rejected: the store exists to forget, and a memory

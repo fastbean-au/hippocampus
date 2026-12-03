@@ -41,7 +41,8 @@ transports can require a signed JWT bearer token (`auth.method`: `none`/`hmac`/`
   `HIPPOCAMPUS_GATEWAY_URL`/`HIPPOCAMPUS_GRPC_URL` for its live suite).
 - Server dialects: `HIPPOCAMPUS_TEST_DIALECT=postgres go test ./db ./hippocampus` (or `mysql`), with
   `HIPPOCAMPUS_TEST_POSTGRES_DSN`, or `HIPPOCAMPUS_TEST_MYSQL_DSN` plus
-  `HIPPOCAMPUS_TEST_MYSQL_ADMIN_DSN`. Run it after any change under `db/`.
+  `HIPPOCAMPUS_TEST_MYSQL_ADMIN_DSN`. Run it after any change under `db/`. The Watch change log
+  across two real processes: `scripts/feed-check.sh postgres|mysql '<empty database DSN>'`.
 - Regenerate the contract: `go generate ./contract`. Breaking-change check: `cd contract && buf
   breaking --against '../.git#tag=<previous tag>,subdir=contract' --path hippocampus.proto`.
 - JavaScript: `node --test` in `cmd/hippocampus/webuitest` (console) and `cmd/config-wizard/wizardtest`

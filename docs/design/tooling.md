@@ -172,6 +172,14 @@ up --build` adds an all-in-one `grafana/otel-lgtm` service (Grafana `:3000`, OTL
   `origin/main`, or — the one that matters — a changelog whose newest version heading is not the
   current tag, which is how seventeen releases once shipped with their entries still under
   `[Unreleased]`
+- Cross-instance Watch feed: `scripts/feed-check.sh postgres|mysql '<dsn of an EMPTY database>'`
+  (MariaDB is `mysql` with a MariaDB DSN). Builds the service and `hippo`, starts a consolidator and
+  a replica on the one store with `watch.changeLog.enabled` on, follows the replica with `hippo
+  watch --follow`, writes through the consolidator, restarts the replica mid-way, forces an evicting
+  sleep, and checks every write was heard once, the seqs are contiguous, the forgetting matches the
+  cycle's report, and a replay of the log from the consolidator matches the live follow. Needs `jq`
+  and `curl`; ports 50160-50163 (`FEED_CHECK_PORT_BASE`); `FEED_CHECK_KEEP=1` keeps the logs. CI
+  runs it on all three server dialects after the dialect suites (TODO-3 item 210)
 - Reclaim disk after builds/tests/soaks: `scripts/cleanup.sh` (add `--dry-run` to see it first).
   By default it removes only what costs nothing to recreate — `demo/bin`/`demo/data`/
   `demo/data-bluesky`/`demo/soak-runs`, stray module binaries, coverage profiles, dangling image

@@ -159,6 +159,25 @@ jobs:
             go test -count=1 -run 'TestRowOverheadMatchesRealStorage/mysql|TestAncillaryAllowancesMatchRealStorage/mysql' ./db
           echo "::endgroup::"
 
+      # The change log's cross-instance feed across two real service processes on one store, per
+      # server dialect: a replica's `hippo watch --follow` must hear the consolidator's writes, its
+      # forgetting and the cycle's completion, resume across its own restart without a gap or a
+      # duplicate, and agree with a replay of the log (TODO-3 item 210). The suites above prove the
+      # same with two servers over one *db.DB in one process, which shares more than a deployment
+      # does. Each run needs an empty database of its own, since the suites above leave theirs full.
+      - name: Check the cross-instance Watch feed on each server dialect
+        run: |
+          docker exec ${{ job.services.postgres.id }} \
+            psql -U hippocampus -d hippocampus_test -c 'CREATE DATABASE feed_check'
+          docker exec ${{ job.services.mysql.id }} \
+            mysql -uroot -phippocampus -e "CREATE DATABASE feed_check; GRANT ALL ON feed_check.* TO 'hippocampus'@'%'"
+          docker exec ${{ job.services.mariadb.id }} \
+            mariadb -uroot -phippocampus -e "CREATE DATABASE feed_check; GRANT ALL ON feed_check.* TO 'hippocampus'@'%'"
+
+          scripts/feed-check.sh postgres 'postgres://hippocampus:hippocampus@localhost:5432/feed_check?sslmode=disable'
+          scripts/feed-check.sh mysql 'hippocampus:hippocampus@tcp(localhost:3306)/feed_check'
+          scripts/feed-check.sh mysql 'hippocampus:hippocampus@tcp(localhost:3307)/feed_check'
+
       # Coverage is reported to Coveralls only on a push to main, never on a PR: fork PRs cannot see
       # the token secret, and PR coverage must not overwrite the mainline badge. This is what keeps
       # the README's ?branch=main badge fresh - the tag-triggered release runs report under the tag
