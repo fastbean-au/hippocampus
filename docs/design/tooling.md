@@ -178,7 +178,8 @@ up --build` adds an all-in-one `grafana/otel-lgtm` service (Grafana `:3000`, OTL
   watch --follow`, writes through the consolidator, restarts the replica mid-way, forces an evicting
   sleep, and checks every write was heard once, the seqs are contiguous, the forgetting matches the
   cycle's report, and a replay of the log from the consolidator matches the live follow. Needs `jq`
-  and `curl`; ports 50160-50163 (`FEED_CHECK_PORT_BASE`); `FEED_CHECK_KEEP=1` keeps the logs. CI
+  and `curl`; ports 24160-24163 (`FEED_CHECK_PORT_BASE`; keep them below the ephemeral ranges, or the
+  consolidator's own outbound connections can take the replica's port before it binds); `FEED_CHECK_KEEP=1` keeps the logs. CI
   runs it on all three server dialects after the dialect suites (TODO-3 item 210)
 - Reclaim disk after builds/tests/soaks: `scripts/cleanup.sh` (add `--dry-run` to see it first).
   By default it removes only what costs nothing to recreate — `demo/bin`/`demo/data`/

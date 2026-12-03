@@ -23,7 +23,9 @@
 #   scripts/feed-check.sh mysql    'u:p@tcp(localhost:3306)/db'
 #   scripts/feed-check.sh mysql    'u:p@tcp(127.0.0.1:3307)/db'      # MariaDB: the mysql driver
 #
-# Environment: FEED_CHECK_PORT_BASE (default 50160) - the four ports used are BASE..BASE+3.
+# Environment: FEED_CHECK_PORT_BASE (default 24160) - the four ports used are BASE..BASE+3. Keep them
+# below 32768: inside an ephemeral range, the first instance's own outbound connections can take a
+# port before the second instance binds it.
 # FEED_CHECK_KEEP=1 leaves the working directory (logs, watch output) in place on success.
 
 set -euo pipefail
@@ -56,7 +58,7 @@ done
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/feed-check.XXXXXX")"
-base="${FEED_CHECK_PORT_BASE:-50160}"
+base="${FEED_CHECK_PORT_BASE:-24160}"
 
 grpc_a=$((base))
 http_a=$((base + 1))
@@ -103,6 +105,13 @@ fail() {
 step() {
 	echo "--- $*"
 }
+
+# A port something already listens on would otherwise surface only as an instance that did not start.
+for port in "$grpc_a" "$http_a" "$grpc_b" "$http_b"; do
+	if (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+		fail "port $port is already in use; set FEED_CHECK_PORT_BASE to a free run of four"
+	fi
+done
 
 step "building the service and the CLI into $work"
 
