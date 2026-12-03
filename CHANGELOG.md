@@ -63,6 +63,8 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+## [0.56.1] - 2026-12-03
+
 ### Security
 
 - **The MQTT bridge caps the packet size it reads.** paho read every packet whole, up to the 256 MiB
@@ -4384,7 +4386,8 @@ This release added the delivery and production-readiness layer around it:
 [langgraph-repo]: https://github.com/fastbean-au/hippocampus-langgraph
 [llamaindex-repo]: https://github.com/fastbean-au/hippocampus-llamaindex
 [otel-repo]: https://github.com/fastbean-au/hippocampus-otel-collector
-[Unreleased]: https://github.com/fastbean-au/hippocampus/compare/v0.56.0...HEAD
+[Unreleased]: https://github.com/fastbean-au/hippocampus/compare/v0.56.1...HEAD
+[0.56.1]: https://github.com/fastbean-au/hippocampus/compare/v0.56.0...v0.56.1
 [0.56.0]: https://github.com/fastbean-au/hippocampus/compare/v0.55.1...v0.56.0
 [0.55.1]: https://github.com/fastbean-au/hippocampus/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/fastbean-au/hippocampus/compare/v0.54.1...v0.55.0
