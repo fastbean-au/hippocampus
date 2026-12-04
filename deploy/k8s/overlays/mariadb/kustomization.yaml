@@ -16,7 +16,7 @@ resources:
 
 images:
   - name: ghcr.io/fastbean-au/hippocampus
-    newTag: "0.56.2"
+    newTag: "0.57.0"
   # The bundled StatefulSet and both wait-for-mysql init containers. 11.8 is the current long-term
   # release, for the reason mysql.yaml runs 8.4: an in-place major change is a data migration.
   - name: mysql
