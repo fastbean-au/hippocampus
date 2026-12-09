@@ -41,7 +41,7 @@ services:
       HIPPOCAMPUS_OBSERVABILITY_PROMETHEUS_ENABLED: "${PROMETHEUS:-false}"
 
   mariadb:
-    image: mariadb:13.0
+    image: mariadb:13.1
     environment:
       MARIADB_USER: hippocampus
       MARIADB_PASSWORD: hippocampus
