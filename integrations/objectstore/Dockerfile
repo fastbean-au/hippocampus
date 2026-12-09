@@ -35,7 +35,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /hippocampus-agent "./cmd/${COMMAND}"
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 ARG COMMAND=object-gateway
 ARG VERSION=dev
