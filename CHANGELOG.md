@@ -63,6 +63,13 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+### Changed
+
+- **Package update** (Dependabot #143–#159): OpenTelemetry 1.48.0 (otelgrpc 0.73.0, Prometheus
+  exporter 0.70.0), the AWS SDK (1.49.0, config 1.33.26, S3 1.117.1, KMS 1.63.3, transfermanager
+  0.6.2), jwt 5.4.0, opensearch-go 4.8.3, stats 0.15.0 and golang.org/x/net 0.63.0 across all six
+  modules; the Alpine base images 3.25 and the MariaDB compose image 13.1. No behaviour change.
+
 ## [0.57.0] - 2026-12-04
 
 ### Changed
