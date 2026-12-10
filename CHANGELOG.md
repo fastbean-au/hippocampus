@@ -63,6 +63,8 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+## [0.57.1] - 2026-12-10
+
 ### Changed
 
 - **Package update** (Dependabot #143–#159): OpenTelemetry 1.48.0 (otelgrpc 0.73.0, Prometheus
@@ -4416,7 +4418,8 @@ This release added the delivery and production-readiness layer around it:
 [langgraph-repo]: https://github.com/fastbean-au/hippocampus-langgraph
 [llamaindex-repo]: https://github.com/fastbean-au/hippocampus-llamaindex
 [otel-repo]: https://github.com/fastbean-au/hippocampus-otel-collector
-[Unreleased]: https://github.com/fastbean-au/hippocampus/compare/v0.57.0...HEAD
+[Unreleased]: https://github.com/fastbean-au/hippocampus/compare/v0.57.1...HEAD
+[0.57.1]: https://github.com/fastbean-au/hippocampus/compare/v0.57.0...v0.57.1
 [0.57.0]: https://github.com/fastbean-au/hippocampus/compare/v0.56.2...v0.57.0
 [0.56.2]: https://github.com/fastbean-au/hippocampus/compare/v0.56.1...v0.56.2
 [0.56.1]: https://github.com/fastbean-au/hippocampus/compare/v0.56.0...v0.56.1
