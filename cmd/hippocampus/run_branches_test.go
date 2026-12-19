@@ -233,17 +233,24 @@ func TestRun_S3Configured(t *testing.T) {
 	}
 }
 
-// TestRun_S3ConfigError covers the s3.bucket error branch: pointing AWS_CONFIG_FILE at a directory
-// (instead of a file) makes the AWS SDK's default config load fail synchronously, so run must return
-// that error before starting the server.
+// TestRun_S3ConfigError covers the s3.bucket error branch: naming an AWS_PROFILE that the shared
+// config file does not hold makes the AWS SDK's default config load fail synchronously, so run must
+// return that error before starting the server. (Pointing AWS_CONFIG_FILE at a directory used to do
+// this, until aws-sdk-go-v2/config 1.34.1 began treating a directory as a missing file.) The context
+// is bounded so that, should the trigger stop failing again, run starts and returns nil on the
+// deadline: the test then fails instead of serving until the package timeout.
 func TestRun_S3ConfigError(t *testing.T) {
 	baseRunConfig(t)
 	viper.Set("s3.bucket", "test-bucket")
 
-	badConfigDir := t.TempDir()
-	t.Setenv("AWS_CONFIG_FILE", badConfigDir)
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials"))
+	t.Setenv("AWS_PROFILE", "hippocampus-test-no-such-profile")
 
-	if err := run(context.Background(), versionInfo{}); err == nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	if err := run(ctx, versionInfo{}); err == nil {
 		t.Fatal("expected run to fail when the AWS default config cannot be loaded")
 	}
 }

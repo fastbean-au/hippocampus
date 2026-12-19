@@ -63,6 +63,14 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+### Changed
+
+- **Package update** (Dependabot #160–#168, taken to the latest releases): Go 1.27.5, which
+  clears govulncheck's `encoding/json` finding against 1.27.4; the AWS SDK (1.51.1, config 1.34.2,
+  S3 1.119.2, KMS 1.65.2, transfermanager 0.6.9), gRPC 1.86.0, golang.org/x/sys 0.51.0 and
+  modernc.org/sqlite 1.64.0 across all six modules, and the MCP go-sdk 1.9.1; golang.org/x/net
+  0.65.0 everywhere for GO-2026-7051 (IDNA CPU exhaustion). No behaviour change.
+
 ## [0.57.1] - 2026-12-10
 
 ### Changed
