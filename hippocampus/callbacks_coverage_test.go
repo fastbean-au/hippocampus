@@ -3,12 +3,41 @@ package hippocampus
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/fastbean-au/hippocampus/db"
 	"github.com/fastbean-au/hippocampus/notify"
 )
+
+// gatedNotifier holds the dispatcher's passes at the gate until released. The first Enabled() call
+// is startCallbackDispatch's own, made synchronously; every later one is the loop's, at the top of a
+// pass, so blocking those reproduces a dispatch goroutine the scheduler has not run yet.
+type gatedNotifier struct {
+	recordingNotifier
+
+	calls   atomic.Int32
+	gate    chan struct{}
+	opening sync.Once
+}
+
+func newGatedNotifier() *gatedNotifier {
+	return &gatedNotifier{gate: make(chan struct{})}
+}
+
+func (n *gatedNotifier) Enabled() bool {
+	if n.calls.Add(1) > 1 {
+		<-n.gate
+	}
+
+	return n.recordingNotifier.Enabled()
+}
+
+func (n *gatedNotifier) open() {
+	n.opening.Do(func() { close(n.gate) })
+}
 
 // failingCallbackStore wraps a real store and fails one queue method, so the dispatcher's
 // best-effort branches can be driven without a broken database underneath everything else. Modelled
@@ -381,9 +410,15 @@ func TestStartCallbackDispatchGating(t *testing.T) {
 
 	t.Run("the consolidator records and dispatches", func(t *testing.T) {
 		s, database := newServer(t)
-		s.startCallbackDispatch(&recordingNotifier{})
+
+		// The loop's first pass is held until after the delivery is queued: on a loaded runner the
+		// goroutine is routinely scheduled that late, and the test must not depend on it being early.
+		sink := newGatedNotifier()
+		s.startCallbackDispatch(sink)
 
 		t.Cleanup(func() {
+			sink.open()
+
 			if s.stopCallbacks != nil {
 				close(s.stopCallbacks)
 				<-s.callbacksStopped
@@ -404,7 +439,14 @@ func TestStartCallbackDispatchGating(t *testing.T) {
 			t.Error("callbacks.events.sleepCompleted did not reach the server")
 		}
 
-		// And the store is recording.
+		// And the store is recording. The dispatcher is stopped first: left running, it may drain the
+		// delivery before it is counted, which is the dispatcher working rather than the store failing
+		// to record. Its held first pass still runs, finds the queue empty, and sees the stop.
+		close(s.stopCallbacks)
+		sink.open()
+		<-s.callbacksStopped
+		s.stopCallbacks = nil
+
 		queueOneDelivery(t, database)
 
 		if depth, _ := database.CallbackQueueDepth(context.Background()); depth != 1 {
