@@ -54,7 +54,14 @@ version and links here.
   declarations in both directions)
 - Vulnerability scan: `scripts/govulncheck.sh` (all six Go modules; needs `govulncheck` and `jq`;
   fails on a reachable finding not on its reviewed-exception list, and on an exception no longer
-  reported; CI runs it as the `govulncheck` job)
+  reported; CI runs it as the `govulncheck` job). `--modules` prints the module list and
+  `--sarif <module> <file>` writes one module's reachable, unexcepted findings as SARIF; the daily
+  `govulncheck` workflow uses both to upload each module to code scanning under its own category, so
+  a finding published while nothing is pushed still raises a Security-tab alert, and closes when a
+  later scan stops reporting it. Dependabot cannot do this for the standard library: it reads only
+  the GitHub Advisory Database and never treats the Go toolchain as a dependency. The scanner stays
+  on v1.8.0 in both places - v1.11.0 cannot load packages under Go 1.27 ("generic method requires
+  go1.27 or later") and so fails every scan
 - Lint: `trunk check` (config in `.trunk/trunk.yaml`: golangci-lint, gofmt, markdownlint, etc.)
 - Regenerate protobuf/gRPC/gateway code after editing `contract/hippocampus.proto`:
   `go generate ./contract` (the `//go:generate` directive lives in `contract/generate.go`)

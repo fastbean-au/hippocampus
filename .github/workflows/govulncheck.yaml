@@ -1,0 +1,97 @@
+name: govulncheck
+
+# Scans every Go module against the Go vulnerability database each day and uploads the reachable
+# findings to code scanning, so they raise alerts in the Security tab.
+#
+# CI's `govulncheck` job gates merges, but it only runs on a push or a pull request: a vulnerability
+# published while nothing is being pushed went unseen until the next change. Nothing else covers the
+# gap. Dependabot reads only the GitHub Advisory Database and never treats the Go toolchain as a
+# dependency, so a standard-library advisory never reaches it, and CodeQL does not look at
+# dependencies at all. Five standard-library advisories published on 2026-12-08 (GO-2026-7037 and
+# others) surfaced only in a failing Dependabot pull request's log, a week later.
+#
+# The module list and the reviewed exceptions stay in scripts/govulncheck.sh, which also writes the
+# SARIF; each module uploads under its own category, so an alert closes when a later scan of that
+# module stops reporting it. A finding fails the run too, so the failure notice arrives alongside the
+# alert. A scan that could not complete uploads nothing: an empty report would close every open
+# alert.
+on:
+  schedule:
+    - cron: "30 20 * * *" # 06:30 AEST, after the Go vulnerability database's daily publication
+  push:
+    branches: [main]
+    paths:
+      - "**/go.mod"
+      - "**/go.sum"
+      - scripts/govulncheck.sh
+      - .github/workflows/govulncheck.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: govulncheck
+  cancel-in-progress: true
+
+jobs:
+  modules:
+    runs-on: ubuntu-latest
+
+    outputs:
+      modules: ${{ steps.list.outputs.modules }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: List the modules
+        id: list
+        run: echo "modules=$(scripts/govulncheck.sh --modules)" >>"$GITHUB_OUTPUT"
+
+  scan:
+    needs: modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+      security-events: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.modules.outputs.modules) }}
+
+    name: ${{ matrix.module }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+
+      # Exit 0 is clean, 1 is a reachable finding, 2 is a scan that did not complete.
+      - name: Scan
+        id: scan
+        run: |
+          status=0
+          scripts/govulncheck.sh --sarif "${{ matrix.module }}" govulncheck.sarif || status=$?
+          echo "status=${status}" >>"$GITHUB_OUTPUT"
+
+      - name: Upload to code scanning
+        if: steps.scan.outputs.status == '0' || steps.scan.outputs.status == '1'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: govulncheck.sarif
+          category: govulncheck/${{ matrix.module }}
+
+      - name: Fail on a finding or a failed scan
+        if: steps.scan.outputs.status != '0'
+        run: |
+          echo "::error::govulncheck exited ${{ steps.scan.outputs.status }} for ${{ matrix.module }}"
+
+          exit 1

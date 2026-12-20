@@ -63,6 +63,14 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+### Added
+
+- **A daily govulncheck scan that raises code-scanning alerts.** The new `govulncheck` workflow
+  scans all six modules every morning (and on a go.mod change) and uploads reachable findings to the
+  Security tab. CI's gate runs only on a push, and Dependabot never sees Go standard-library
+  advisories, so the five published on 2026-12-08 went unreported for a week. See
+  [tooling](docs/design/tooling.md).
+
 ## [0.57.2] - 2026-12-20
 
 ### Changed

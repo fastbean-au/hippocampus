@@ -17,8 +17,17 @@
 # being reported (the dependency was bumped), the run fails until the entry is deleted, so the list
 # cannot quietly accumulate entries nobody needs.
 #
+# The scheduled `govulncheck` workflow runs the same scan daily and uploads it to code scanning, so
+# a vulnerability published while nothing is being pushed still raises an alert. Neither Dependabot
+# nor CodeQL would: Dependabot reads only the GitHub Advisory Database and never treats the Go
+# toolchain as a dependency, so a standard-library advisory reaches nobody. Its two modes below keep
+# the module list and the exceptions here, in one place, rather than copied into the workflow.
+#
 # Usage:
-#   scripts/govulncheck.sh
+#   scripts/govulncheck.sh                          the gate: every module, a summary per module
+#   scripts/govulncheck.sh --modules                the module list as a JSON array (a CI matrix)
+#   scripts/govulncheck.sh --sarif <module> <file>  one module's reachable, unexcepted findings as
+#                                                   SARIF for code scanning; exits 1 if there are any
 #
 # Needs govulncheck on the PATH (`go install golang.org/x/vuln/cmd/govulncheck@<version>`) and jq.
 
@@ -45,6 +54,87 @@ exception() {
 	awk -v id="$1" '$1 == id { $1 = ""; sub(/^ /, ""); print }' <<<"${exceptions}"
 }
 
+# sarif writes one module's scan to $2 as SARIF, keeping only what the gate fails on: results at
+# level "error" (a vulnerable symbol the call graph reaches - "warning" and "note" are an imported
+# package or a required module) whose advisory is not excepted. Each result's go.mod location is
+# made relative to the repository rather than the module, or every module's alerts would point at
+# the root go.mod; and each rule is tagged "security", which is how code scanning tells a security
+# finding from a code-quality one.
+sarif() {
+	local module="$1" out="$2" status=0 report excepted
+
+	report="$(cd "${module}" && govulncheck -format sarif ./...)" || status=$?
+
+	# As with -format json below: govulncheck exits 0 whatever it finds, so non-zero is a failed scan.
+	if [[ "${status}" -ne 0 ]]; then
+		echo "error: govulncheck failed for ${module} (exit ${status}) - nothing was scanned" >&2
+
+		exit 2
+	fi
+
+	if ! jq -e '.runs[0].tool.driver.name == "govulncheck"' <<<"${report}" >/dev/null 2>&1; then
+		echo "error: govulncheck produced no SARIF report for ${module}" >&2
+
+		exit 2
+	fi
+
+	excepted="$(awk 'NF { print $1 }' <<<"${exceptions}" | jq -R . | jq -s .)"
+
+	jq --arg module "${module#./}" --argjson excepted "${excepted}" '
+		.runs |= map(
+			.tool.driver.rules |= map(.properties.tags = ((.properties.tags // []) + ["security"]))
+			| .results |= map(
+				select(.level == "error" and (.ruleId | IN($excepted[]) | not))
+				| .locations |= map(
+					.physicalLocation.artifactLocation.uri |=
+						(if $module == "." or $module == "" then . else "\($module)/\(.)" end)
+				)
+			)
+		)
+	' <<<"${report}" >"${out}"
+
+	local count
+	count="$(jq '[.runs[].results[]] | length' "${out}")"
+
+	if [[ "${count}" -gt 0 ]]; then
+		echo "${module}: ${count} reachable finding(s):"
+		jq -r '.runs[].results[] | "    \(.ruleId): \(.message.text)"' "${out}"
+
+		exit 1
+	fi
+
+	echo "${module}: no reachable vulnerabilities"
+
+	exit 0
+}
+
+case "${1:-}" in
+
+"--modules")
+	printf '%s\n' "${modules[@]}" | jq -R . | jq -cs .
+
+	exit 0
+	;;
+
+"--sarif")
+	if [[ $# -ne 3 ]]; then
+		echo "usage: $0 --sarif <module> <output file>" >&2
+
+		exit 2
+	fi
+
+	;;
+
+"") ;;
+
+*)
+	echo "usage: $0 [--modules | --sarif <module> <output file>]" >&2
+
+	exit 2
+	;;
+
+esac
+
 for cmd in govulncheck jq; do
 	if ! command -v "${cmd}" >/dev/null; then
 		echo "error: ${cmd} is not on the PATH" >&2
@@ -52,6 +142,10 @@ for cmd in govulncheck jq; do
 		exit 2
 	fi
 done
+
+if [[ "${1:-}" == "--sarif" ]]; then
+	sarif "$2" "$3"
+fi
 
 seen=" "
 failed=0
