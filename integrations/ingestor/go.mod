@@ -3,7 +3,7 @@ module github.com/fastbean-au/hippocampus/integrations/ingestor
 go 1.27.5
 
 require (
-	cel.dev/cel-go v0.33.4
+	cel.dev/cel-go v0.33.5
 	github.com/fastbean-au/hippocampus v0.0.0
 	github.com/sirupsen/logrus v1.10.2
 	github.com/spf13/pflag v1.1.0
