@@ -32,7 +32,7 @@ actually goes wrong:
 | `HippocampusRequestLatencyHigh`        | p95 of the interactive RPCs is above 1s for 15m                             | warning  |
 | `HippocampusSleepCycleFailing`         | sleep cycles have been failing for 15m                                      | critical |
 | `HippocampusConsolidatorAbsent`        | no successful sleep cycle anywhere for an hour                              | critical |
-| `HippocampusStoreGrowing`              | memories arrive faster than consolidation and eviction remove them, for 6h  | warning  |
+| `HippocampusStoreGrowing`              | memories arrive faster than consolidation and eviction remove them, for 6h, on a store with no byte target | warning  |
 | `HippocampusCapacityPressureHigh`      | capacity pressure sustained near or above the target for 30m                | warning  |
 | `HippocampusStoreOverCapacity`         | used bytes above `capacityBytes` for an hour                                | warning  |
 | `HippocampusRetentionNearCapacity`     | retained bytes exceed 90% of `capacityBytes` for 30m                        | critical |

@@ -71,6 +71,14 @@ by a `repository_dispatch`, so each states for itself which service version it w
   advisories, so the five published on 2026-12-08 went unreported for a week. See
   [tooling](docs/design/tooling.md).
 
+### Fixed
+
+- **`HippocampusStoreGrowing` no longer fires on a store with a byte capacity target.** It is the
+  decay-only counterpart to the capacity rules, but it matched every store, so a bounded store that
+  was simply filling towards its target raised a warning with nothing to be done about it. A
+  `capacityMemories`-only store still matches, since a row target evicts nothing. See
+  [operations](docs/operations.md#decay-only-no-capacity-target-at-all).
+
 ## [0.57.2] - 2026-12-20
 
 ### Changed

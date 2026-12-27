@@ -456,10 +456,19 @@ The alert to run is `HippocampusStoreGrowing`, which compares arrival against re
 level:
 
 ```promql
-sum(rate(hippocampus_memories_stored_total[1h]))
-  > sum(rate(hippocampus_memories_consolidated_total[1h]))
-    + sum(rate(hippocampus_memories_evicted_total[1h]))
+(
+  sum by (service_name) (rate(hippocampus_memories_stored_total[1h]))
+    > sum by (service_name) (
+        rate(hippocampus_memories_consolidated_total[1h])
+          or rate(hippocampus_memories_evicted_total[1h])
+      )
+)
+unless on (service_name) hippocampus_capacity_bytes
 ```
+
+The `unless` keeps it to the stores it is for: one with a `consolidation.capacityBytes` target fills
+towards it by design, and the capacity rules cover it from there. A `capacityMemories`-only store
+still matches, since a row target evicts nothing.
 
 Sustained, that means the decay settings do not forget as fast as the store is being written to. Three
 responses, in the order worth trying:

@@ -648,14 +648,23 @@ The question a decay-only deployment is really asking is whether it is keeping u
 comparison of rates rather than a level:
 
 ```promql
-sum(rate(hippocampus_memories_stored_total[1h]))
-  > sum(rate(hippocampus_memories_consolidated_total[1h]))
-    + sum(rate(hippocampus_memories_evicted_total[1h]))
+(
+  sum by (service_name) (rate(hippocampus_memories_stored_total[1h]))
+    > sum by (service_name) (
+        rate(hippocampus_memories_consolidated_total[1h])
+          or rate(hippocampus_memories_evicted_total[1h])
+      )
+)
+unless on (service_name) hippocampus_capacity_bytes
 ```
 
 Each side is summed because the three counters carry different attribute sets, and a bare vector
-match between them would silently never fire. `HippocampusStoreGrowing` ships with exactly that
-expression.
+match between them would silently never fire. The forgetting side is `or` rather than `+` because a
+store that has never evicted publishes no evicted series, and `+` would drop it from the comparison.
+The `unless` removes every store with a byte target: `hippocampus_capacity_bytes` is published only
+when one is set, and such a store grows by design until it reaches it, so the comparison is true for
+hours after every start and says nothing that needs doing. `HippocampusStoreGrowing` ships with
+exactly that expression.
 
 Sustained, that says the decay settings do not forget as fast as the store is being written to, and
 the store will grow until they do. It is the decay-only counterpart to
