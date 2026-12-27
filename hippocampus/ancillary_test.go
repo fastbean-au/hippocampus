@@ -9,6 +9,10 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/fastbean-au/hippocampus/contract"
 	"github.com/fastbean-au/hippocampus/db"
@@ -477,5 +481,72 @@ func TestBindingIsReportedOnceUntilItChanges(t *testing.T) {
 
 	if !strings.Contains(buf.String(), "level=warning") {
 		t.Errorf("an unbounded table was not reported at Warn: %s", buf.String())
+	}
+}
+
+// TestAncillaryTableGaugesCarryBothSizes pins the pair HippocampusAncillaryStorageBloated reads: the
+// footprint the engine holds and the structural size the rows need, under the same component label,
+// so the gap between them is one subtraction. The figures are the demo's search outbox before its
+// VACUUM FULL: ten live rows in 833 MB.
+//
+// Not parallel: it replaces a package variable (tel).
+func TestAncillaryTableGaugesCarryBothSizes(t *testing.T) {
+	restoreProvider := otel.GetMeterProvider()
+	restoreTel := tel
+
+	t.Cleanup(func() {
+		otel.SetMeterProvider(restoreProvider)
+		tel = restoreTel
+	})
+
+	reader := sdkmetric.NewManualReader()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	tel = newTelemetry()
+
+	recordAncillaryTable(context.Background(), "search_outbox", db.AncillaryTable{
+		Enabled:   true,
+		Rows:      10,
+		Bytes:     1200,
+		DiskBytes: 833_000_000,
+	})
+
+	// A disabled table publishes neither: a flat zero reads as a queue that is keeping up.
+	recordAncillaryTable(context.Background(), "callback_queue", db.AncillaryTable{Bytes: 5})
+
+	var collected metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &collected); err != nil {
+		t.Fatalf("Collect: %s", err)
+	}
+
+	want := map[string]int64{
+		"hippocampus.ancillary_bytes":            833_000_000,
+		"hippocampus.ancillary_structural_bytes": 1200,
+	}
+
+	got := map[string]int64{}
+
+	for _, scope := range collected.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if _, ok := want[m.Name]; !ok {
+				continue
+			}
+
+			for _, point := range m.Data.(metricdata.Gauge[int64]).DataPoints {
+				component, _ := point.Attributes.Value(attribute.Key("component"))
+				if component.AsString() != "search_outbox" {
+					t.Errorf("%s published for %q, want only the enabled search_outbox", m.Name, component.AsString())
+
+					continue
+				}
+
+				got[m.Name] = point.Value
+			}
+		}
+	}
+
+	for name, value := range want {
+		if got[name] != value {
+			t.Errorf("%s = %d, want %d", name, got[name], value)
+		}
 	}
 }

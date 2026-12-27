@@ -78,6 +78,19 @@ by a `repository_dispatch`, so each states for itself which service version it w
   was simply filling towards its target raised a warning with nothing to be done about it. A
   `capacityMemories`-only store still matches, since a row target evicts nothing. See
   [operations](docs/operations.md#decay-only-no-capacity-target-at-all).
+- **`HippocampusAncillaryStorageHigh` is replaced by `HippocampusAncillaryStorageBloated`.** The old
+  rule compared the tables outside the capacity target with `capacityBytes`, but the forgotten log
+  grows with how much a store forgets, so a correctly capped log on a small, busy store fired for as
+  long as the configuration stood. The new rule fires when one table holds over 4x, and 64 MiB more
+  than, the disk its rows need, which a cap cannot fix. It reads the new
+  `hippocampus.ancillary_structural_bytes` gauge, so it is silent until the server is upgraded. Rename
+  any silence or route that names the old rule. See
+  [operations](docs/operations.md#the-capacity-target-bounds-the-memories-not-the-database).
+- **A store that has drained is no longer reported as bloated.** PostgreSQL keeps a table's pages at
+  their peak, so a store emptied by a reset showed a large disk-to-estimate ratio over a few
+  megabytes. The startup log line and `HippocampusStoreDiskFarAboveEstimate` now also need 64 MiB to
+  get back (the alert's floor was on total disk). See
+  [index bloat](docs/operations.md#index-bloat-on-the-server-drivers).
 
 ## [0.57.2] - 2026-12-20
 

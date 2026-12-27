@@ -36,8 +36,8 @@ actually goes wrong:
 | `HippocampusCapacityPressureHigh`      | capacity pressure sustained near or above the target for 30m                | warning  |
 | `HippocampusStoreOverCapacity`         | used bytes above `capacityBytes` for an hour                                | warning  |
 | `HippocampusRetentionNearCapacity`     | retained bytes exceed 90% of `capacityBytes` for 30m                        | critical |
-| `HippocampusAncillaryStorageHigh`      | the tables outside the capacity target exceed 25% of `capacityBytes` for 1h | warning  |
-| `HippocampusStoreDiskFarAboveEstimate` | a database over 64 MiB holds >4x what the store's accounting counts, for 6h | warning  |
+| `HippocampusAncillaryStorageBloated`   | a table outside the capacity target holds >4x, and 64 MiB more than, the disk its rows need, for 6h | warning  |
+| `HippocampusStoreDiskFarAboveEstimate` | the database holds >4x, and 64 MiB more than, what the store's accounting counts, for 6h | warning  |
 | `HippocampusIndexBloated`              | an index over 16 MiB is spending >512 bytes on each entry it holds, for 6h  | warning  |
 | `HippocampusRateLimitRejecting`        | a rate limit is refusing >1 request/second for 10m                          | warning  |
 | `HippocampusSearchIndexDropping`       | index operations are being dropped for 10m                                  | warning  |
@@ -63,12 +63,23 @@ first fires: MySQL reports its indexes per table rather than per index, and SQLi
 figure for the counted tables together — see
 [index bloat on the server drivers](../../docs/operations.md#index-bloat-on-the-server-drivers).
 
-Both carry an absolute floor — 64 MiB of disk for the first, 16 MiB of index for the second — and
-the floor is not a softer ratio. A nearly empty store still occupies a few megabytes of catalogue
-and empty-index pages, so its ratio is large precisely because there is nothing in it: measured on
-the demo, 13.2x on a 403 KB estimate and 8.9x on 835 KB, against 4.5x on 151 MB, and the last is the
-only one of the three that means anything. Raising the ratio to quieten the small stores would hide
-the large one too. Below the floor the ratio has no meaning; above it, it is the question.
+Both carry an absolute floor — 64 MiB of disk to get back for the first, 16 MiB of index for the
+second — and the floor is not a softer ratio. A ratio alone cannot tell a bloated store from one
+that has drained: PostgreSQL keeps a table's pages at their largest, so a store emptied daily or
+written to less than it was carries its peak against what it holds now, and its ratio is large over
+a few megabytes nothing is short of. Measured on the demo, 13.2x on a 403 KB estimate and 8.9x on
+835 KB, against 4.5x on 151 MB, and the last is the only one of the three that means anything.
+Raising the ratio to quieten the small stores would hide the large one too.
+
+`HippocampusAncillaryStorageBloated` asks the first rule's question of the tables outside the
+capacity target, one at a time: their footprint (`hippocampus_ancillary_bytes`) against their
+structural size (`hippocampus_ancillary_structural_bytes`), with the same two halves. It does not
+compare them with `capacityBytes`. The forgotten log grows with how much a store forgets rather than
+with how much it holds, so on a small store that forgets a lot a correctly capped log is many times
+the target, and a rule reading that ratio fires for as long as the configuration stands. How large
+these tables may grow is what their caps and
+[the sizing guidance](../../docs/operations.md#the-capacity-target-bounds-the-memories-not-the-database)
+are for.
 
 The last six of those are the two durable queues — the search delete outbox and the callback
 queue — and they come in pairs by design: a backlog rule that fires while nothing is yet lost, and

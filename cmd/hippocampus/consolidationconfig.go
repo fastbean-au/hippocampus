@@ -57,8 +57,9 @@ func setConsolidationDefaults() {
 
 	// consolidation.tombstones.maxBytes has deliberately NO default, and neither do the byte caps
 	// on the two queues (callbacks.maxBytes and opensearch.outbox.maxBytes). A tombstone is a
-	// fixed-width row, so the row cap above already IS a byte cap - roughly 19 MB at the default -
-	// and a second defaulted number would be the same
+	// fixed-width row, so the row cap above already IS a byte cap - roughly 17 / 26 / 35 MB at the
+	// default on SQLite / PostgreSQL / MySQL, at each driver's allowance - and a second defaulted
+	// number would be the same
 	// bound said twice, in a unit that would then disagree with it the day the per-row allowance
 	// moved. What the key buys is being able to state the bound in the unit a disk is sized in.
 	// Zero means unbounded on all three; see docs/operations.md on sizing.

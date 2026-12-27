@@ -70,6 +70,18 @@ func (f *footprintSnapshot) bloatFactor() float64 {
 	return float64(f.footprint.Bytes) / float64(f.estimated)
 }
 
+// reclaimableBytes is what the disk is holding beyond the store's own accounting: the space an
+// operator would get back, at most, by repacking everything. 0 where either half is missing, and
+// where the disk holds less than the estimate - a compacted store has nothing to give back.
+func (f *footprintSnapshot) reclaimableBytes() int64 {
+	if f.estimated <= 0 || !f.footprint.Measured {
+
+		return 0
+	}
+
+	return max(f.footprint.Bytes-f.estimated, 0)
+}
+
 // bloatReportFactor is the ratio at which the cycle says so in the log.
 //
 // For a deployment with no metrics stack and no console, on recordRetention's precedent. It is set
@@ -78,6 +90,22 @@ func (f *footprintSnapshot) bloatFactor() float64 {
 // more, so a little over 1 is normal and 2 is unremarkable. The deployment this item came from was
 // at 5.8.
 const bloatReportFactor = 3.0
+
+// bloatReportMinimumBytes is the other half of the condition: the ratio says the space is mostly
+// air, and this says there is enough of it to be worth getting back. Both have to hold.
+//
+// A ratio alone cannot tell the two cases apart. On PostgreSQL a table keeps the pages of its
+// largest size until something repacks it, so a store that drains - a demo reset daily, or one
+// whose write rate fell - carries its peak against what it holds now. The demo's book store did
+// exactly that: 5.6 MB on disk against a 404 kB estimate, 14x, reported at Warn on every start, and
+// five megabytes that nothing is short of. The 64 MiB is HippocampusStoreDiskFarAboveEstimate's
+// floor, on the same quantity, so the log and the alert say the same thing about the same store.
+const bloatReportMinimumBytes = 64 << 20
+
+// bloated is the whole condition the log line reports crossing.
+func (f *footprintSnapshot) bloated() bool {
+	return f.bloatFactor() >= bloatReportFactor && f.reclaimableBytes() >= bloatReportMinimumBytes
+}
 
 // recordStorageFootprint measures what the counted tables really occupy, publishes the gauges and
 // caches the result for GetConsolidationStatus.
@@ -138,12 +166,13 @@ func (s *Server) recordStorageFootprint(ctx context.Context, estimated int64) {
 }
 
 // reportBloat says in the log that the disk is holding several times what the store's accounting
-// believes it holds, and names the index responsible.
+// believes it holds, with enough behind the ratio to be worth getting back (bloated), and names the
+// index responsible.
 //
 // Only when the answer CROSSES the threshold, on reportBindingChanges' reasoning: a cycle runs every
-// sleep.periodSeconds and a line per cycle is a line nobody reads. It says it again when the ratio
-// falls back, because a reindex having worked is the other half of the same operator's question and
-// there is otherwise nothing anywhere that confirms it.
+// sleep.periodSeconds and a line per cycle is a line nobody reads. It says it again when the store
+// falls back under either half, because a reindex having worked is the other half of the same
+// operator's question and there is otherwise nothing anywhere that confirms it.
 func reportBloat(previous *footprintSnapshot, current *footprintSnapshot) {
 	factor := current.bloatFactor()
 
@@ -154,17 +183,15 @@ func reportBloat(previous *footprintSnapshot, current *footprintSnapshot) {
 
 	// A first measurement has nothing to have crossed, so it is reported if it is already over -
 	// which after a restart is the ordinary case, the condition having taken days to build.
-	was := 0.0
-	if previous != nil {
-		was = previous.bloatFactor()
-	}
+	was := previous != nil && previous.bloated()
+	now := current.bloated()
 
-	if (factor >= bloatReportFactor) == (was >= bloatReportFactor) {
+	if now == was {
 
 		return
 	}
 
-	if factor < bloatReportFactor {
+	if !now {
 		log.Infof(
 			"the store now occupies %d bytes on disk against an estimated %d (%.1fx) - whatever was "+
 				"holding the unreclaimed space has been returned",

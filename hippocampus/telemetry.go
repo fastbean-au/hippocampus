@@ -69,7 +69,8 @@ type telemetry struct {
 	significanceLevels       metric.Int64Gauge
 	significanceLevelsReaped metric.Int64Counter
 
-	ancillaryBytes metric.Int64Gauge
+	ancillaryBytes           metric.Int64Gauge
+	ancillaryStructuralBytes metric.Int64Gauge
 
 	// What the counted tables really occupy, against what the store's own accounting believes they
 	// occupy. Published on the drivers that can answer cheaply and on no others, so a flat zero
@@ -173,6 +174,12 @@ func newTelemetry() *telemetry {
 		// is keeping up; sum over the components for the figure to add to capacity_bytes when
 		// sizing a disk. See hippocampus/ancillary.go.
 		ancillaryBytes: newInt64Gauge(meter, "hippocampus.ancillary_bytes", "Estimated bytes held by the tables outside the byte capacity target - the forgotten log, the search outbox and the callback queue - measured each sleep cycle. On the embedded driver this is growth in the store's own file that capacity pressure will never reflect."),
+
+		// The same tables' structural size - what their rows and indexes would occupy compacted -
+		// so the gap between it and ancillary_bytes can be read off two series with one label set.
+		// The gap is space the engine holds and is not using: a search outbox of ten live rows in
+		// 833 MB, on the demo. HippocampusAncillaryStorageBloated reads the pair.
+		ancillaryStructuralBytes: newInt64Gauge(meter, "hippocampus.ancillary_structural_bytes", "Structural bytes of the tables outside the byte capacity target - what their rows and indexes occupy compacted - measured each sleep cycle. ancillary_bytes above it is space the engine holds and is not using."),
 
 		// The other direction, and the one nothing else in this service can see. used_bytes is a
 		// live-row estimate on the server drivers and must stay one - eviction driven by a file-size

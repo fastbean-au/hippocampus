@@ -113,9 +113,12 @@ from viper once in `New()`. `sleep.go` holds the core consolidation logic:
   never fails the cycle. `hippocampus.capacity_bytes` is exported beside `used_bytes` so a
   dashboard need not hard-code the limit.
 - `recordAncillaryStorage` (`hippocampus/ancillary.go` + `db/ancillary.go`, called from `sleep`)
-  publishes `hippocampus.ancillary_bytes` and caches the reading for `GetConsolidationStatus`'s
-  `ancillary` block, which is what the console's Deployment tab and the shipped
-  `HippocampusAncillaryStorageHigh` rule read. It is the **reporting** half of TODO-2 item 112.3 and
+  publishes `hippocampus.ancillary_bytes` (the footprint) and `.ancillary_structural_bytes` (what
+  the rows need), and caches the reading for `GetConsolidationStatus`'s `ancillary` block, which is
+  what the console's Deployment tab and the shipped `HippocampusAncillaryStorageBloated` rule read.
+  The rule compares the two per table, not their sum against `capacityBytes`: the forgotten log
+  scales with how much a store forgets rather than what it holds, so that ratio fired for weeks on a
+  correctly configured store (TODO-3 item 222). It is the **reporting** half of TODO-2 item 112.3 and
   decides nothing. Five things carry it. (1) It reports exactly the figure `UsedBytes` **subtracts**
   — the three helpers (`tombstoneBytes`/`searchOutboxBytes`/`callbackQueueBytes`) and this method
   now go through one `ancillaryTable`, so what the console shows and what the controller ignores
@@ -174,7 +177,9 @@ from viper once in `New()`. `sleep.go` holds the core consolidation logic:
   (`table`, `index` — a bounded set, and the storage layer caps what any one table reports so an
   operator's own indexes cannot grow the series count), served as `GetConsolidationStatus.footprint`,
   alerted on by `HippocampusStoreDiskFarAboveEstimate`/`HippocampusIndexBloated`, and logged when
-  the ratio crosses — naming the index costing the most per entry, which is not always the largest.
+  the ratio crosses 3x with at least 64 MiB to get back (a ratio alone is large on any store that
+  has drained, PostgreSQL keeping a table's pages at their peak) — naming the index costing the
+  most per entry, which is not always the largest.
 - `rebuildBloatedIndexes` (`hippocampus/index_rebuild.go` + `db/index_rebuild.go`,
   `storage.indexRebuild.*`, off by default) acts on that reading (TODO-3 item 183). Two mechanisms
   bloat a PostgreSQL index, both reproduced under churn before anything was built. Eviction leaves

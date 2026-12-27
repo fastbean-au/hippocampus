@@ -18,8 +18,8 @@ import (
 // dialect.outboxRowBytes are numbers nothing executes, and they are read in three places that each
 // fail in a different direction when they are wrong -
 //
-//   - AncillaryStorage reports them to an operator and to HippocampusAncillaryStorageHigh, where
-//     being low is being optimistic exactly where the figure exists to warn;
+//   - AncillaryStorage reports them to an operator and to HippocampusAncillaryStorageBloated, where
+//     being low makes a healthy table read as bloated;
 //   - rowsWithinBytes converts a byte cap into a row cap with them, where being low lets a table
 //     grow past a cap expressed in the unit an operator sized their disk in; and
 //   - UsedBytes subtracts them on SQLite, where being HIGH would make the store look smaller than

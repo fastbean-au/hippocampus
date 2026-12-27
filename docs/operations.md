@@ -631,9 +631,16 @@ labelled by `component` (`forgotten_log`, `search_outbox`, `callback_queue`, `ch
 cycle; sum over the label for the figure to add to `capacityBytes` when sizing a disk. The console's
 Deployment tab shows the same reading under the callback queue, and `hippo consolidation status`
 carries it as the response's `ancillary` block — where each table also reports its caps, so the
-figure has the bound it is approaching beside it rather than standing alone. The shipped alert
-[`HippocampusAncillaryStorageHigh`](../deploy/observability/README.md) fires when the three together
-exceed a quarter of `capacityBytes`.
+figure has the bound it is approaching beside it rather than standing alone.
+`hippocampus.ancillary_structural_bytes` carries each table's structural size beside it (the `bytes`
+column below), and the shipped alert
+[`HippocampusAncillaryStorageBloated`](../deploy/observability/README.md) fires when one table's
+footprint is more than four times that and more than 64 MiB over it for six hours: space held and
+not used, which a cap cannot return. It deliberately does not compare these tables with
+`capacityBytes`. The forgotten log's size follows how much the store _forgets_ — the demo's bluesky
+store forgets about 40,000 memories a day against a target of 1,600, so its 100,000-row log covers two
+days and is 50 times the target — and a rule reading that ratio says only that the configuration is
+what it is. Their caps bound them; size the disk for them.
 
 Four things to know about the figure. There are **two byte columns and they answer different
 questions**. `bytes` is the table's _structural_ size — its rows and indexes compacted — computed for
@@ -655,8 +662,9 @@ ever increase, so inserts land on the right edge of each index and deletes empty
 nothing reuses those pages. The demo's outbox held ten live rows in **833 MB** for weeks. A cap
 cannot help there, since it trims rows and returns no pages. `VACUUM FULL` on that one table does:
 it takes an exclusive lock, which on a table of a few rows lasts milliseconds (91 ms for that
-outbox, down to 48 kB). So when `HippocampusAncillaryStorageHigh` fires, compare the two columns
-before you set a `maxBytes`. The metric and the response's `total_bytes` carry the larger of the two,
+outbox, down to 48 kB). That gap is what `HippocampusAncillaryStorageBloated` fires on, and why its
+remedy is never a `maxBytes`. With `storage.indexRebuild.enabled` the consolidator rebuilds these
+tables' indexes along with the counted ones, so the outbox's shape is repaired each cycle. The metric and the response's `total_bytes` carry the larger of the two,
 because sizing a disk is a question about what the engine is holding.
 
 `bytes` is the **same** figure the capacity target subtracts and the same one `maxBytes` is enforced
@@ -897,9 +905,12 @@ The shipped alerts [`HippocampusStoreDiskFarAboveEstimate` and
 database holding more than four times what the accounting counts, and any single index spending more
 than 512 bytes an entry. The content index is excluded from the second — its entries are a `tsvector`
 that grows with the bodies it indexes, so its cost per entry is a property of the stored text rather
-than a number with a right answer. Each also carries an absolute floor (64 MiB of database, 16 MiB of
-index), because a nearly empty store's catalogue and empty-index pages make its ratio large for no
-reason worth acting on; a store under those sizes can still be reindexed, it is just never paged for.
+than a number with a right answer. Each also carries an absolute floor (64 MiB of disk beyond the
+estimate, 16 MiB of index), because a ratio alone cannot tell bloat from a store that has drained:
+PostgreSQL keeps a table's pages at their largest, so a store emptied daily or written to less than
+it was shows a large ratio over a few megabytes that nothing is short of. A store under those sizes
+can still be reindexed, it is just never paged for. The service's own log line
+(`the store occupies ... bytes on disk against ...`) uses the first rule's floor with a ratio of 3.
 
 ### Sleep cadence vs. write rate
 
@@ -1750,6 +1761,7 @@ what makes the whole set safe to keep at full resolution.
 | `hippocampus.external_bytes`                 | gauge         |                                       | Payload the store points at elsewhere (only with an external capacity set)                                             |
 | `hippocampus.capacity_external_bytes`        | gauge         |                                       | The configured external target, alongside `external_bytes`                                                             |
 | `hippocampus.ancillary_bytes`                | gauge         | `component`                           | Estimated bytes in the tables _outside_ the capacity target — the forgotten log, the search outbox, the callback queue |
+| `hippocampus.ancillary_structural_bytes`     | gauge         | `component`                           | Structural bytes of the same tables — what their rows and indexes need, compacted; `ancillary_bytes` above it is held and unused |
 | `hippocampus.disk_bytes`                     | gauge         |                                       | What the engine says the counted tables _really_ occupy — read against `used_bytes` (every driver; one figure on SQLite)                |
 | `hippocampus.index_bytes`                    | gauge         | `table`, `index`                      | Bytes one index really occupies (PostgreSQL only)                                                                      |
 | `hippocampus.index_entries`                  | gauge         | `table`, `index`                      | Entries that index holds — divide `index_bytes` by it (PostgreSQL only)                                                |

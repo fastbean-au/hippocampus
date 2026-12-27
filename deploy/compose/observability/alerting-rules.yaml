@@ -390,19 +390,19 @@ groups:
                     type: last
                     params: []
 
-      - uid: hippocampus-ancillary-storage-high
-        title: HippocampusAncillaryStorageHigh
+      - uid: hippocampus-ancillary-storage-bloated
+        title: HippocampusAncillaryStorageBloated
         condition: B
-        for: 1h
+        for: 6h
         noDataState: OK
         execErrState: Error
         labels:
           severity: warning
           service: hippocampus
         annotations:
-          summary: "Hippocampus is spending storage its capacity target cannot see"
-          description: "The forgotten log, the search outbox and the callback queue now hold over a quarter of consolidation.capacityBytes between them, and none of it is counted by used_bytes or by capacity pressure - the exclusion is deliberate, so that the record of what was deleted can never evict live memories. The consequence is that the disk this deployment needs is capacityBytes PLUS this figure, and it is growing. Break it down by the component label: forgotten_log and search_outbox have fixed-width rows, so their row caps (consolidation.tombstones.maxRows, opensearch.outbox.maxRows) are effectively byte caps, while callback_queue rows carry a rendered payload - and memory bodies under callbacks.includeBodies - so callbacks.maxRows bounds its bytes only loosely and callbacks.maxBytes is what actually bounds it. Each of the three takes a maxBytes, unset by default; setting one trims the table rather than letting it grow, at the cost of discarding what is past the cap. A growing callback_queue means a receiver is down: check HippocampusCallbackQueueBacklog and HippocampusCallbackDeliveriesFailing. On the embedded driver all three share the store's own file, so this is disk the capacity target will never reclaim. On the server drivers the figure is what the engine holds rather than what the rows would occupy compacted, so it includes index pages a prune emptied and nothing repacked - and a cap trims rows without returning any of that. Read each table's bytes against its disk_bytes (hippo consolidation status, or the console's Deployment tab) before reaching for a cap: where disk_bytes is many times bytes the excess is bloat, not rows, and VACUUM FULL on that one table returns it. It takes an exclusive lock, which on a table this small is held for milliseconds - on the demo it took a search outbox of ten live rows from 833 MB to 48 kB in 91 ms."
-          runbook_url: "https://github.com/fastbean-au/hippocampus/blob/main/docs/operations.md#observability"
+          summary: "A table outside Hippocampus's capacity target is holding disk its rows do not use"
+          description: "One of the tables outside the capacity target - the component label names it: forgotten_log, search_outbox, callback_queue or change_log - has held over four times the disk its own rows need, and over 64 MiB more than they need, for six hours. The rows are not the problem, and a cap is not the remedy: trimming rows returns no pages. The excess is space the engine holds and is not using - on PostgreSQL overwhelmingly index pages a prune emptied and nothing repacked, since VACUUM never repacks a B-tree page. storage.indexRebuild.enabled has the consolidator rebuild these tables' indexes along with the counted ones whenever one passes its bounds; if that is on and this still fires, check the log for a failed rebuild, and otherwise the excess is heap, which VACUUM FULL on that one table returns. It takes an exclusive lock, which on a table this size is held for milliseconds - on the demo it took a search outbox of ten live rows from 833 MB to 48 kB in 91 ms. On MySQL the gap is tablespace free space, which OPTIMIZE TABLE returns. How large these tables may grow is a sizing question rather than an alert: their caps bound them, the disk a deployment needs is consolidation.capacityBytes plus those caps, and a table with every cap removed is warned about at startup. A callback_queue that is growing means a receiver is down, which HippocampusCallbackQueueBacklog reports."
+          runbook_url: "https://github.com/fastbean-au/hippocampus/blob/main/docs/operations.md#the-capacity-target-bounds-the-memories-not-the-database"
         data:
           - refId: A
             datasourceUid: prometheus
@@ -414,7 +414,7 @@ groups:
               editorMode: code
               instant: true
               range: false
-              expr: sum by (service_name) (hippocampus_ancillary_bytes) / clamp_min(max by (service_name) (hippocampus_capacity_bytes), 1) > 0.25
+              expr: (max by (service_name, component) (hippocampus_ancillary_bytes) / clamp_min(max by (service_name, component) (hippocampus_ancillary_structural_bytes), 1) > 4) and (max by (service_name, component) (hippocampus_ancillary_bytes) - max by (service_name, component) (hippocampus_ancillary_structural_bytes) > 67108864)
           - refId: B
             datasourceUid: __expr__
             model:
@@ -449,7 +449,7 @@ groups:
           service: hippocampus
         annotations:
           summary: "Hippocampus is holding several times the disk its own accounting counts"
-          description: "The tables inside consolidation.capacityBytes now occupy over four times what used_bytes estimates for them. That estimate is not wrong and must not be changed to a file-size measure: it describes a compacted store, and eviction driven by a reading that never drops after a delete would evict every cycle without the figure moving. The gap is space the engine has marked reusable and will not return - overwhelmingly index, since VACUUM never repacks a B-tree page a delete emptied. Break it down with hippocampus_index_bytes / hippocampus_index_entries by index: an entry costing more than a few hundred bytes over a 37-character id is air. The remedy is REINDEX INDEX CONCURRENTLY on the indexes that show it, which is online. On a high-churn store it is a DAILY job, not an occasional one: a reindexed instance was measured back from 13 MB to 393 MB on one index in nine hours. storage.indexRebuild.enabled has the consolidator run it whenever an index passes its bounds; if that is on and this still fires, check the log for a failed rebuild. On MySQL there is no per-index breakdown and the gap has a different shape: InnoDB keeps its B-trees dense and holds what forgetting freed as tablespace free space (DATA_FREE), which it reuses rather than growing without bound - the file keeps its high-water mark, and OPTIMIZE TABLE returns it if that peak is not coming back. On SQLite the figure is the pages in use, freed pages excluded, so a gap this wide means pages left mostly empty by heavy churn: VACUUM repacks them, offline. Stores under 64 MiB on disk are exempt: an almost empty database still carries a few megabytes of catalogue and empty-index pages, so its ratio is large precisely because there is nothing in it."
+          description: "The tables inside consolidation.capacityBytes now occupy over four times what used_bytes estimates for them. That estimate is not wrong and must not be changed to a file-size measure: it describes a compacted store, and eviction driven by a reading that never drops after a delete would evict every cycle without the figure moving. The gap is space the engine has marked reusable and will not return - overwhelmingly index, since VACUUM never repacks a B-tree page a delete emptied. Break it down with hippocampus_index_bytes / hippocampus_index_entries by index: an entry costing more than a few hundred bytes over a 37-character id is air. The remedy is REINDEX INDEX CONCURRENTLY on the indexes that show it, which is online. On a high-churn store it is a DAILY job, not an occasional one: a reindexed instance was measured back from 13 MB to 393 MB on one index in nine hours. storage.indexRebuild.enabled has the consolidator run it whenever an index passes its bounds; if that is on and this still fires, check the log for a failed rebuild. On MySQL there is no per-index breakdown and the gap has a different shape: InnoDB keeps its B-trees dense and holds what forgetting freed as tablespace free space (DATA_FREE), which it reuses rather than growing without bound - the file keeps its high-water mark, and OPTIMIZE TABLE returns it if that peak is not coming back. On SQLite the figure is the pages in use, freed pages excluded, so a gap this wide means pages left mostly empty by heavy churn: VACUUM repacks them, offline. It also needs over 64 MiB to get back: on PostgreSQL a table keeps the pages of its largest size, so a store that has drained - emptied by a reset, or written to less than it was - shows a large ratio over a few megabytes that nothing is short of."
           runbook_url: "https://github.com/fastbean-au/hippocampus/blob/main/docs/operations.md#index-bloat-on-the-server-drivers"
         data:
           - refId: A
@@ -462,7 +462,7 @@ groups:
               editorMode: code
               instant: true
               range: false
-              expr: "max by (service_name) (hippocampus_disk_bytes > 67108864) / (max by (service_name) (hippocampus_used_bytes) > 0) > 4"
+              expr: "(max by (service_name) (hippocampus_disk_bytes) / (max by (service_name) (hippocampus_used_bytes) > 0) > 4) and (max by (service_name) (hippocampus_disk_bytes) - max by (service_name) (hippocampus_used_bytes) > 67108864)"
           - refId: B
             datasourceUid: __expr__
             model:

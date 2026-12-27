@@ -283,6 +283,85 @@ func TestBloatIsReportedOnceUntilItChanges(t *testing.T) {
 	}
 }
 
+// TestASmallStoreIsNotReportedAsBloated pins the second half of the condition: a ratio alone is
+// not a finding. The figures are the demo's book store, which is emptied daily, so its tables keep
+// the pages of the day's peak - 5.6 MB on disk against a 404 kB estimate, 14x, and nothing worth
+// getting back. A store with the same ratio and real megabytes behind it is still reported.
+//
+// Not parallel: it redirects the global logger.
+func TestASmallStoreIsNotReportedAsBloated(t *testing.T) {
+	var buf bytes.Buffer
+
+	restoreOutput := logrus.StandardLogger().Out
+	restoreLevel := logrus.GetLevel()
+
+	logrus.SetOutput(&buf)
+	logrus.SetLevel(logrus.InfoLevel)
+
+	t.Cleanup(func() {
+		logrus.SetOutput(restoreOutput)
+		logrus.SetLevel(restoreLevel)
+	})
+
+	small := &footprintSnapshot{
+		estimated: 403_692,
+		footprint: db.StorageFootprint{Measured: true, Bytes: 5_644_288},
+	}
+
+	reportBloat(nil, small)
+
+	if buf.Len() != 0 {
+		t.Errorf("a store with %d bytes to reclaim was reported: %s", small.reclaimableBytes(), buf.String())
+	}
+
+	large := &footprintSnapshot{
+		estimated: 40_000_000,
+		footprint: db.StorageFootprint{Measured: true, Bytes: 560_000_000},
+	}
+
+	reportBloat(nil, large)
+
+	if !strings.Contains(buf.String(), "level=warning") {
+		t.Errorf("a store holding 14x its estimate with 520 MB to reclaim was not reported: %s", buf.String())
+	}
+
+	// Falling back under the floor is a recovery, exactly as falling back under the ratio is.
+	buf.Reset()
+
+	reportBloat(large, small)
+
+	if !strings.Contains(buf.String(), "level=info") {
+		t.Errorf("a store whose reclaimable bytes fell under the floor said nothing at Info: %s", buf.String())
+	}
+}
+
+// TestReclaimableBytesNeedsBothHalves is bloatFactor's refusal, for the other half of the
+// condition: a reading nobody took has nothing to reclaim.
+func TestReclaimableBytesNeedsBothHalves(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		in   footprintSnapshot
+		want int64
+	}{
+		{"bloated", footprintSnapshot{estimated: 100, footprint: db.StorageFootprint{Measured: true, Bytes: 580}}, 480},
+		{"under the estimate", footprintSnapshot{estimated: 100, footprint: db.StorageFootprint{Measured: true, Bytes: 80}}, 0},
+		{"no estimate", footprintSnapshot{estimated: 0, footprint: db.StorageFootprint{Measured: true, Bytes: 580}}, 0},
+		{"not measured", footprintSnapshot{estimated: 100, footprint: db.StorageFootprint{Bytes: 580}}, 0},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := c.in.reclaimableBytes(); got != c.want {
+				t.Errorf("reclaimableBytes() = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
 // TestDescribeWorstIndexPicksByCostPerEntry pins which index the line names. It is deliberately not
 // the largest: the largest index on a large store may be the honest cost of holding it, while an
 // entry costing a kilobyte over a key of an id and a few numbers is air at any size.

@@ -128,18 +128,22 @@ func (s *Server) recordAncillaryStorage(ctx context.Context) {
 // recordAncillaryTable publishes one table's FOOTPRINT rather than its structural size: the gauge
 // answers "how much disk does this deployment need beyond its capacity target", and on a server
 // dialect the space the engine has not reclaimed is most of the difference between the two.
-// HippocampusAncillaryStorageHigh reads it, and an alert that exists to warn must not be reading an
-// estimate when a measurement of the same thing is available.
+// HippocampusAncillaryStorageBloated reads it, and an alert that exists to warn must not be reading
+// an estimate when a measurement of the same thing is available.
+//
+// The structural size goes out beside it, because the footprint alone cannot say whether the disk
+// is holding rows or air. Against the capacity target it could not either: the forgotten log grows
+// with how much a store FORGETS, not with how much it holds, so on a small store that forgets a lot
+// a correctly capped log is many times the target and nothing is wrong (TODO-3 item 222).
 func recordAncillaryTable(ctx context.Context, component string, table db.AncillaryTable) {
 	if !table.Enabled {
 		return
 	}
 
-	tel.ancillaryBytes.Record(
-		ctx,
-		table.Footprint(),
-		metric.WithAttributes(attribute.String("component", component)),
-	)
+	attributes := metric.WithAttributes(attribute.String("component", component))
+
+	tel.ancillaryBytes.Record(ctx, table.Footprint(), attributes)
+	tel.ancillaryStructuralBytes.Record(ctx, table.Bytes, attributes)
 }
 
 // ancillaryComponent pairs one excluded table with the name it is reported under, so the gauge, the
