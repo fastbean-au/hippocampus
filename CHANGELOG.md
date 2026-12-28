@@ -63,6 +63,13 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+### Changed
+
+- **Package update** (Dependabot #169–#172, taken to the latest releases): grpc-gateway 2.35.0 and
+  the googleapis genproto modules across all six modules, stats 0.16.1, nats-server 2.15.4 (with
+  nats jwt 2.9.1, nkeys 0.5.1 and klauspost/compress 1.21.0) in the eventsource bridge, and cel-go
+  0.33.5 in the ingestor. No behaviour change.
+
 ## [0.57.3] - 2026-12-28
 
 ### Added
