@@ -63,6 +63,8 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+## [0.57.4] - 2026-12-28
+
 ### Changed
 
 - **Package update** (Dependabot #169–#172, taken to the latest releases): grpc-gateway 2.35.0 and
@@ -4466,7 +4468,8 @@ This release added the delivery and production-readiness layer around it:
 [langgraph-repo]: https://github.com/fastbean-au/hippocampus-langgraph
 [llamaindex-repo]: https://github.com/fastbean-au/hippocampus-llamaindex
 [otel-repo]: https://github.com/fastbean-au/hippocampus-otel-collector
-[Unreleased]: https://github.com/fastbean-au/hippocampus/compare/v0.57.3...HEAD
+[Unreleased]: https://github.com/fastbean-au/hippocampus/compare/v0.57.4...HEAD
+[0.57.4]: https://github.com/fastbean-au/hippocampus/compare/v0.57.3...v0.57.4
 [0.57.3]: https://github.com/fastbean-au/hippocampus/compare/v0.57.2...v0.57.3
 [0.57.2]: https://github.com/fastbean-au/hippocampus/compare/v0.57.1...v0.57.2
 [0.57.1]: https://github.com/fastbean-au/hippocampus/compare/v0.57.0...v0.57.1
