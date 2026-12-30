@@ -26,4 +26,4 @@ configMapGenerator:
 
 images:
   - name: ghcr.io/fastbean-au/hippocampus
-    newTag: "0.57.4"
+    newTag: "0.57.5"

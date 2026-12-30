@@ -63,6 +63,8 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+## [0.57.5] - 2026-12-31
+
 ### Changed
 
 - **Package update** (Dependabot #175–#181, taken to the latest releases): the AWS SDK (1.51.2,
@@ -4474,7 +4476,8 @@ This release added the delivery and production-readiness layer around it:
 [langgraph-repo]: https://github.com/fastbean-au/hippocampus-langgraph
 [llamaindex-repo]: https://github.com/fastbean-au/hippocampus-llamaindex
 [otel-repo]: https://github.com/fastbean-au/hippocampus-otel-collector
-[Unreleased]: https://github.com/fastbean-au/hippocampus/compare/v0.57.4...HEAD
+[Unreleased]: https://github.com/fastbean-au/hippocampus/compare/v0.57.5...HEAD
+[0.57.5]: https://github.com/fastbean-au/hippocampus/compare/v0.57.4...v0.57.5
 [0.57.4]: https://github.com/fastbean-au/hippocampus/compare/v0.57.3...v0.57.4
 [0.57.3]: https://github.com/fastbean-au/hippocampus/compare/v0.57.2...v0.57.3
 [0.57.2]: https://github.com/fastbean-au/hippocampus/compare/v0.57.1...v0.57.2
