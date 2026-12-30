@@ -63,6 +63,12 @@ by a `repository_dispatch`, so each states for itself which service version it w
 
 ## [Unreleased]
 
+### Changed
+
+- **Package update** (Dependabot #175–#181, taken to the latest releases): the AWS SDK (1.51.2,
+  config 1.34.3, S3 1.119.3, KMS 1.66.0, transfermanager 0.6.10, smithy-go 1.32.0), pgx 5.14.1 and
+  stats 0.16.2, carried into every module's go.sum. No behaviour change.
+
 ## [0.57.4] - 2026-12-28
 
 ### Changed
